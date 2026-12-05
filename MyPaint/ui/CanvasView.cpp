@@ -407,6 +407,8 @@ tools::ITool* CanvasView::ActiveTool() noexcept
     case tools::ToolId::Picker:
     case tools::ToolId::Zoom:
         return &m_pickerZoomTool;
+    case tools::ToolId::MagicWand:
+        return m_magicWandToolPtr ? m_magicWandToolPtr : &m_defaultMagicWandTool;
     default:
         return &m_brushTool;
     }

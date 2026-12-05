@@ -156,6 +156,12 @@ void RibbonBar::SetThemeMode(ThemeMode mode)
     if (m_textSizeSlider.GetSafeHwnd()) m_textSizeSlider.SetThemeMode(mode);
     if (m_pickerAllSwitch.GetSafeHwnd()) m_pickerAllSwitch.SetThemeMode(mode);
     if (m_selectInterpTabs.GetSafeHwnd()) m_selectInterpTabs.SetThemeMode(mode);
+    if (m_wandTolSlider.GetSafeHwnd()) m_wandTolSlider.SetThemeMode(mode);
+    if (m_wandFeatherSlider.GetSafeHwnd()) m_wandFeatherSlider.SetThemeMode(mode);
+    if (m_wandContigSwitch.GetSafeHwnd()) m_wandContigSwitch.SetThemeMode(mode);
+    if (m_wandAllLayersSwitch.GetSafeHwnd()) m_wandAllLayersSwitch.SetThemeMode(mode);
+    if (m_wandMetricTabs.GetSafeHwnd()) m_wandMetricTabs.SetThemeMode(mode);
+    if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.SetThemeMode(mode);
     if (m_rulerSwitch.GetSafeHwnd()) m_rulerSwitch.SetThemeMode(mode);
     if (m_gridSwitch.GetSafeHwnd()) m_gridSwitch.SetThemeMode(mode);
     m_hueOrbitPopup.SetThemeMode(mode);
@@ -186,6 +192,12 @@ void RibbonBar::OnDpiChanged(UINT dpi)
     if (m_textSizeSlider.GetSafeHwnd()) m_textSizeSlider.OnDpiChanged(m_dpi);
     if (m_pickerAllSwitch.GetSafeHwnd()) m_pickerAllSwitch.OnDpiChanged(m_dpi);
     if (m_selectInterpTabs.GetSafeHwnd()) m_selectInterpTabs.OnDpiChanged(m_dpi);
+    if (m_wandTolSlider.GetSafeHwnd()) m_wandTolSlider.OnDpiChanged(m_dpi);
+    if (m_wandFeatherSlider.GetSafeHwnd()) m_wandFeatherSlider.OnDpiChanged(m_dpi);
+    if (m_wandContigSwitch.GetSafeHwnd()) m_wandContigSwitch.OnDpiChanged(m_dpi);
+    if (m_wandAllLayersSwitch.GetSafeHwnd()) m_wandAllLayersSwitch.OnDpiChanged(m_dpi);
+    if (m_wandMetricTabs.GetSafeHwnd()) m_wandMetricTabs.OnDpiChanged(m_dpi);
+    if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.OnDpiChanged(m_dpi);
     if (m_rulerSwitch.GetSafeHwnd()) m_rulerSwitch.OnDpiChanged(m_dpi);
     if (m_gridSwitch.GetSafeHwnd()) m_gridSwitch.OnDpiChanged(m_dpi);
     m_hueOrbitPopup.OnDpiChanged(m_dpi);
@@ -465,6 +477,43 @@ void RibbonBar::SyncSelectOptions(core::ResizeInterpolation interp)
     m_suppressControlCallbacks = false;
 }
 
+void RibbonBar::SyncMagicWandOptions(const tools::MagicWandOptions& opts)
+{
+    m_wandOptions = opts;
+    m_suppressControlCallbacks = true;
+    if (m_wandTolSlider.GetSafeHwnd())
+    {
+        m_wandTolSlider.SetValue(static_cast<float>(opts.tolerance), false);
+    }
+    if (m_wandFeatherSlider.GetSafeHwnd())
+    {
+        m_wandFeatherSlider.SetValue(opts.featherPx, false);
+    }
+    if (m_wandContigSwitch.GetSafeHwnd())
+    {
+        m_wandContigSwitch.SetChecked(opts.contiguous, false, false);
+    }
+    if (m_wandAllLayersSwitch.GetSafeHwnd())
+    {
+        m_wandAllLayersSwitch.SetChecked(opts.sampleAllLayers, false, false);
+    }
+    if (m_wandMetricTabs.GetSafeHwnd())
+    {
+        m_wandMetricTabs.SetSelectedIndex(
+            opts.metric == tools::ColorDistanceMetric::CieLabDeltaE76 ? 1u : 0u,
+            false,
+            false);
+    }
+    if (m_wandModeTabs.GetSafeHwnd())
+    {
+        size_t modeIdx = 0;
+        if (opts.combineMode == core::CombineMode::Add) modeIdx = 1;
+        else if (opts.combineMode == core::CombineMode::Subtract) modeIdx = 2;
+        m_wandModeTabs.SetSelectedIndex(modeIdx, false, false);
+    }
+    m_suppressControlCallbacks = false;
+}
+
 int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
     if (CWnd::OnCreate(lpCreateStruct) == -1)
@@ -666,6 +715,84 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
         if (m_suppressControlCallbacks) return;
         m_selectInterp = (idx == 1) ? core::ResizeInterpolation::Nearest : core::ResizeInterpolation::Bilinear;
         if (onSelectInterpChanged) onSelectInterpChanged(m_selectInterp);
+    });
+
+    // Magic Wand Options
+    m_wandTolSlider.CreateControl(this, emptyRc, kCtrlWandTolSlider, L"Tol");
+    m_wandTolSlider.SetRange(0.0f, 255.0f, 1.0f);
+    m_wandTolSlider.SetNotches({ 0.0f, 16.0f, 32.0f, 64.0f, 128.0f, 255.0f }, 6.0f);
+    m_wandTolSlider.SetValue(static_cast<float>(m_wandOptions.tolerance), false);
+    m_wandTolSlider.SetThemeMode(m_theme.Mode());
+    m_wandTolSlider.SetOnChanged([this](float v, bool /*isFinalRelease*/) {
+        if (m_suppressControlCallbacks) return;
+        m_wandOptions.tolerance = (std::max)(0, (std::min)(255, static_cast<int>(std::lround(v))));
+        if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
+    });
+
+    m_wandFeatherSlider.CreateControl(this, emptyRc, kCtrlWandFeatherSlider, L"Feather");
+    m_wandFeatherSlider.SetRange(0.0f, 10.0f, 1.0f);
+    m_wandFeatherSlider.SetNotches({ 0.0f, 2.0f, 4.0f, 6.0f, 8.0f, 10.0f }, 0.4f);
+    m_wandFeatherSlider.SetValueFormatter([](float v) -> std::wstring {
+        wchar_t buf[16]{};
+        const float rounded = std::round(v);
+        if (std::fabs(v - rounded) < 0.05f)
+        {
+            std::swprintf(buf, 16, L"%dpx", static_cast<int>(rounded));
+        }
+        else
+        {
+            std::swprintf(buf, 16, L"%.1fpx", static_cast<double>(v));
+        }
+        return buf;
+    });
+    m_wandFeatherSlider.SetValue(m_wandOptions.featherPx, false);
+    m_wandFeatherSlider.SetThemeMode(m_theme.Mode());
+    m_wandFeatherSlider.SetOnChanged([this](float v, bool /*isFinalRelease*/) {
+        if (m_suppressControlCallbacks) return;
+        m_wandOptions.featherPx = (std::max)(0.0f, (std::min)(10.0f, v));
+        if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
+    });
+
+    m_wandContigSwitch.CreateControl(this, emptyRc, kCtrlWandContiguous, L"Contiguous");
+    m_wandContigSwitch.SetChecked(m_wandOptions.contiguous, false, false);
+    m_wandContigSwitch.SetThemeMode(m_theme.Mode());
+    m_wandContigSwitch.SetOnToggled([this](bool v) {
+        if (m_suppressControlCallbacks) return;
+        m_wandOptions.contiguous = v;
+        if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
+    });
+
+    m_wandAllLayersSwitch.CreateControl(this, emptyRc, kCtrlWandSampleAll, L"All Layers");
+    m_wandAllLayersSwitch.SetChecked(m_wandOptions.sampleAllLayers, false, false);
+    m_wandAllLayersSwitch.SetThemeMode(m_theme.Mode());
+    m_wandAllLayersSwitch.SetOnToggled([this](bool v) {
+        if (m_suppressControlCallbacks) return;
+        m_wandOptions.sampleAllLayers = v;
+        if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
+    });
+
+    m_wandMetricTabs.CreateControl(this, emptyRc, kCtrlWandMetric);
+    m_wandMetricTabs.SetItems({ L"RGB", L"CIE Lab" });
+    m_wandMetricTabs.SetSelectedIndex(0, false, false);
+    m_wandMetricTabs.SetThemeMode(m_theme.Mode());
+    m_wandMetricTabs.SetOnChanged([this](size_t idx) {
+        if (m_suppressControlCallbacks) return;
+        m_wandOptions.metric = (idx == 1)
+            ? tools::ColorDistanceMetric::CieLabDeltaE76
+            : tools::ColorDistanceMetric::RgbEuclidean;
+        if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
+    });
+
+    m_wandModeTabs.CreateControl(this, emptyRc, kCtrlWandMode);
+    m_wandModeTabs.SetItems({ L"New", L"Add", L"Subtract" });
+    m_wandModeTabs.SetSelectedIndex(0, false, false);
+    m_wandModeTabs.SetThemeMode(m_theme.Mode());
+    m_wandModeTabs.SetOnChanged([this](size_t idx) {
+        if (m_suppressControlCallbacks) return;
+        if (idx == 1) m_wandOptions.combineMode = core::CombineMode::Add;
+        else if (idx == 2) m_wandOptions.combineMode = core::CombineMode::Subtract;
+        else m_wandOptions.combineMode = core::CombineMode::Replace;
+        if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
     });
 
     // View Toggles: Ruler & Gridlines
@@ -938,7 +1065,7 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         { tools::ToolId::Zoom,          IDB_ICON_ZOOM,          true },
         { tools::ToolId::SelectRect,    IDB_ICON_SELECT_RECT,   true },
         { tools::ToolId::SelectLasso,   IDB_ICON_SELECT_LASSO,  true },
-        { tools::ToolId::MagicWand,     IDB_ICON_MAGIC_WAND,    false }, // Phase 3
+        { tools::ToolId::MagicWand,     IDB_ICON_MAGIC_WAND,    true },
         { tools::ToolId::GrabCutMarker, IDB_ICON_REMOVE_BG,     false }  // Phase 4
     };
     const float toolW = 26.0f * scale;
@@ -1252,6 +1379,28 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
             m_selectInterpTabs.MoveWindow(static_cast<int>(std::lround(fx)) + LayoutMetrics::ScaleDip(4, m_dpi), swCtrlY, tabsW, swCtrlH);
         }
     }
+    else if (m_activeTool == tools::ToolId::MagicWand)
+    {
+        const int tolW = LayoutMetrics::ScaleDip(138, m_dpi);
+        const int featherW = LayoutMetrics::ScaleDip(138, m_dpi);
+        const int contigW = LayoutMetrics::ScaleDip(104, m_dpi);
+        const int allW = LayoutMetrics::ScaleDip(102, m_dpi);
+        const int metricW = LayoutMetrics::ScaleDip(106, m_dpi);
+        const int modeW = LayoutMetrics::ScaleDip(144, m_dpi);
+        const int gap = LayoutMetrics::ScaleDip(4, m_dpi);
+
+        if (m_wandTolSlider.GetSafeHwnd()) m_wandTolSlider.MoveWindow(lx, swCtrlY, tolW, swCtrlH);
+        lx += tolW + gap;
+        if (m_wandFeatherSlider.GetSafeHwnd()) m_wandFeatherSlider.MoveWindow(lx, swCtrlY, featherW, swCtrlH);
+        lx += featherW + gap;
+        if (m_wandContigSwitch.GetSafeHwnd()) m_wandContigSwitch.MoveWindow(lx, swCtrlY, contigW, swCtrlH);
+        lx += contigW + gap;
+        if (m_wandAllLayersSwitch.GetSafeHwnd()) m_wandAllLayersSwitch.MoveWindow(lx, swCtrlY, allW, swCtrlH);
+        lx += allW + gap;
+        if (m_wandMetricTabs.GetSafeHwnd()) m_wandMetricTabs.MoveWindow(lx, swCtrlY, metricW, swCtrlH);
+        lx += metricW + gap;
+        if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.MoveWindow(lx, swCtrlY, modeW, swCtrlH);
+    }
 
     UpdateContextControlVisibility();
 }
@@ -1273,6 +1422,7 @@ void RibbonBar::UpdateContextControlVisibility()
     const bool isText = (m_activeTool == tools::ToolId::Text);
     const bool isPicker = (m_activeTool == tools::ToolId::Picker);
     const bool isSelect = (m_activeTool == tools::ToolId::SelectRect || m_activeTool == tools::ToolId::SelectLasso);
+    const bool isWand = (m_activeTool == tools::ToolId::MagicWand);
 
     show(m_brushStyleTabs, isBrush);
     show(m_sizeSlider, isBrush || isPencil || isEraser);
@@ -1288,6 +1438,12 @@ void RibbonBar::UpdateContextControlVisibility()
     show(m_textSizeSlider, isText);
     show(m_pickerAllSwitch, isPicker);
     show(m_selectInterpTabs, isSelect);
+    show(m_wandTolSlider, isWand);
+    show(m_wandFeatherSlider, isWand);
+    show(m_wandContigSwitch, isWand);
+    show(m_wandAllLayersSwitch, isWand);
+    show(m_wandMetricTabs, isWand);
+    show(m_wandModeTabs, isWand);
     show(m_rulerSwitch, true);
     show(m_gridSwitch, true);
 }

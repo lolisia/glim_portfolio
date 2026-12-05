@@ -130,6 +130,7 @@
     <ClInclude Include="tools\BrushTool.h" />
     <ClInclude Include="tools\FillTool.h" />
     <ClInclude Include="tools\ITool.h" />
+    <ClInclude Include="tools\MagicWandTool.h" />
     <ClInclude Include="tools\PickerZoomTool.h" />
     <ClInclude Include="tools\SelectTool.h" />
     <ClInclude Include="tools\ShapeTool.h" />
@@ -147,6 +148,7 @@
     <ClInclude Include="ui\controls\InkSwitch.h" />
     <ClInclude Include="ui\controls\NotchSlider.h" />
     <ClInclude Include="ui\controls\SegmentedTabs.h" />
+    <ClInclude Include="vision\ColorSpace.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="MyPaint.cpp" />
@@ -184,6 +186,10 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="tools\FillTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="tools\MagicWandTool.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -225,6 +231,10 @@
     <ClCompile Include="ui\controls\InkSwitch.cpp" />
     <ClCompile Include="ui\controls\NotchSlider.cpp" />
     <ClCompile Include="ui\controls\SegmentedTabs.cpp" />
+    <ClCompile Include="vision\ColorSpace.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="MyPaint.rc" />

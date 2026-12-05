@@ -446,6 +446,11 @@ BOOL CMyPaintDlg::PreTranslateMessage(MSG* pMsg)
             }
             else if (!ctrl && !alt && !shift)
             {
+                if (vk == 'W')
+                {
+                    SelectActiveTool(mypaint::tools::ToolId::MagicWand);
+                    return TRUE;
+                }
                 if (vk == 'X')
                 {
                     OnCmdSwapColors();
@@ -512,6 +517,8 @@ BOOL CMyPaintDlg::OnInitDialog()
     m_canvasView.OnDpiChanged(m_dpi);
 
     m_canvasView.BindDocument(&m_document, &m_history);
+    m_canvasView.BindMagicWandTool(&m_magicWandTool);
+    m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
     m_layerPanel.BindDocument(&m_document, &m_history);
     m_canvasView.SetActiveTool(mypaint::tools::ToolId::Brush);
     m_canvasView.SetColors(
@@ -608,6 +615,10 @@ void CMyPaintDlg::WireUiCallbacks()
         {
             m_ribbonBar.SyncSelectOptions(m_canvasView.SelectTool().Interpolation());
         }
+        else if (id == mypaint::tools::ToolId::MagicWand)
+        {
+            m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
+        }
     };
 
     m_ribbonBar.onShapeKindSelected = [this](mypaint::tools::ShapeKind kind) {
@@ -654,6 +665,10 @@ void CMyPaintDlg::WireUiCallbacks()
 
     m_ribbonBar.onSelectInterpChanged = [this](mypaint::core::ResizeInterpolation interp) {
         m_canvasView.SelectTool().SetInterpolation(interp);
+    };
+
+    m_ribbonBar.onMagicWandOptionsChanged = [this](const mypaint::tools::MagicWandOptions& opts) {
+        m_magicWandTool.SetOptions(opts);
     };
 
     m_ribbonBar.onRulerToggled = [this](bool show) {
@@ -811,6 +826,8 @@ void CMyPaintDlg::OnCmdFileNew()
     m_history.Clear();
     m_currentFilePath.clear();
     m_canvasView.BindDocument(&m_document, &m_history);
+    m_canvasView.BindMagicWandTool(&m_magicWandTool);
+    m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
     m_layerPanel.BindDocument(&m_document, &m_history);
     m_canvasView.ResetZoomAndCenter();
     SyncAllUiFromDocument();
@@ -1135,6 +1152,19 @@ void CMyPaintDlg::OnCmdSwapColors()
     m_ribbonBar.SetColors(m_canvasView.PrimaryColor(), m_canvasView.SecondaryColor());
 }
 
+void CMyPaintDlg::SelectActiveTool(mypaint::tools::ToolId id)
+{
+    m_ribbonBar.SetActiveTool(id);
+    if (m_ribbonBar.onToolSelected)
+    {
+        m_ribbonBar.onToolSelected(id);
+    }
+    else
+    {
+        m_canvasView.SetActiveTool(id);
+    }
+}
+
 bool CMyPaintDlg::ConfirmDiscardOrSave()
 {
     if (!m_document.IsModified())
@@ -1183,6 +1213,8 @@ bool CMyPaintDlg::OpenDocumentFromPath(const std::wstring& path)
     m_currentFilePath = path;
 
     m_canvasView.BindDocument(&m_document, &m_history);
+    m_canvasView.BindMagicWandTool(&m_magicWandTool);
+    m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
     m_layerPanel.BindDocument(&m_document, &m_history);
     m_canvasView.ZoomToFit();
     SyncAllUiFromDocument();
