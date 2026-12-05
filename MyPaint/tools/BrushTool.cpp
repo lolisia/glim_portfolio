@@ -64,17 +64,33 @@ void BrushTool::SetMode(ToolId mode) noexcept {
         mode = ToolId::Brush;
     }
     m_mode = mode;
-    if (m_mode == ToolId::Pencil) {
-        if (m_size > 8) {
-            m_size = 1;
-        }
-    }
-    SetSize(m_size);
 }
 
 void BrushTool::SetSize(int32_t size) noexcept {
-    const int32_t maxSz = (m_mode == ToolId::Pencil) ? 8 : 128;
-    m_size = (std::max)(1, (std::min)(maxSz, size));
+    switch (m_mode) {
+    case ToolId::Pencil:
+        m_pencilSize = (std::max)(1, (std::min)(8, size));
+        break;
+    case ToolId::Eraser:
+        m_eraserSize = (std::max)(1, (std::min)(128, size));
+        break;
+    case ToolId::Brush:
+    default:
+        m_brushSize = (std::max)(1, (std::min)(128, size));
+        break;
+    }
+}
+
+int32_t BrushTool::Size() const noexcept {
+    switch (m_mode) {
+    case ToolId::Pencil:
+        return m_pencilSize;
+    case ToolId::Eraser:
+        return m_eraserSize;
+    case ToolId::Brush:
+    default:
+        return m_brushSize;
+    }
 }
 
 void BrushTool::SetOpacity(float opacity) noexcept {
@@ -116,7 +132,9 @@ void BrushTool::OnPointerDown(ToolContext& ctx, const PointerEvent& ev) {
     const core::RectI prevDirty = m_dirtyRect;
     StampSegment(ctx, ev.docPos, ev.docPos);
     if (!m_dirtyRect.IsEmpty() && m_dirtyRect != prevDirty) {
-        ctx.doc->Composite(m_dirtyRect);
+        if (!ctx.deferComposite) {
+            ctx.doc->Composite(m_dirtyRect);
+        }
         ctx.doc->SetModified(true);
         if (ctx.onDocumentModified) {
             ctx.onDocumentModified(m_dirtyRect);
@@ -145,7 +163,7 @@ void BrushTool::OnPointerMove(ToolContext& ctx, const PointerEvent& ev) {
 
     if (!m_dirtyRect.IsEmpty()) {
         // Compute segment bounding box for incremental composite/invalidation
-        const int32_t pad = (std::max)(4, m_size);
+        const int32_t pad = (std::max)(4, Size());
         const int32_t minX = static_cast<int32_t>(std::floor((std::min)(prevPos.x, ev.docPos.x))) - pad;
         const int32_t minY = static_cast<int32_t>(std::floor((std::min)(prevPos.y, ev.docPos.y))) - pad;
         const int32_t maxX = static_cast<int32_t>(std::ceil((std::max)(prevPos.x, ev.docPos.x))) + pad;
@@ -155,7 +173,9 @@ void BrushTool::OnPointerMove(ToolContext& ctx, const PointerEvent& ev) {
         const core::RectI notifyRect = segDirty.IsEmpty() ? m_dirtyRect : segDirty;
 
         if (m_dirtyRect != beforeDirty || !notifyRect.IsEmpty()) {
-            ctx.doc->Composite(notifyRect);
+            if (!ctx.deferComposite) {
+                ctx.doc->Composite(notifyRect);
+            }
             ctx.doc->SetModified(true);
             if (ctx.onDocumentModified) {
                 ctx.onDocumentModified(notifyRect);
@@ -261,7 +281,7 @@ void BrushTool::BuildOverlay(OverlayDrawList& out) const {
     if (m_hasHover || m_active) {
         out.cursor.visible = true;
         out.cursor.center = m_lastPos;
-        out.cursor.radius = (std::max)(0.5f, static_cast<float>(m_size) * 0.5f);
+        out.cursor.radius = (std::max)(0.5f, static_cast<float>(Size()) * 0.5f);
         out.cursor.color = core::ColorBGRA{0, 0, 0, 200};
     }
 }
@@ -274,8 +294,9 @@ void BrushTool::StampSegment(ToolContext& ctx, core::PointF p0, core::PointF p1)
 
     const core::SelectionMask& sel = ctx.doc->Selection();
     const bool hasSel = sel.HasSelection();
+    const int32_t activeSize = Size();
 
-    if (m_mode == ToolId::Pencil && m_size == 1 && !m_antiAlias) {
+    if (m_mode == ToolId::Pencil && activeSize == 1 && !m_antiAlias) {
         int32_t x0 = static_cast<int32_t>(std::floor(p0.x));
         int32_t y0 = static_cast<int32_t>(std::floor(p0.y));
         const int32_t x1 = static_cast<int32_t>(std::floor(p1.x));
@@ -311,9 +332,12 @@ void BrushTool::StampSegment(ToolContext& ctx, core::PointF p0, core::PointF p1)
 
     float step = 0.5f;
     if (m_mode == ToolId::Brush && m_style == BrushStyle::Airbrush) {
-        step = (std::max)(1.0f, static_cast<float>(m_size) * 0.25f);
-    } else if (m_size > 2) {
-        step = (std::max)(0.5f, static_cast<float>(m_size) * 0.15f);
+        step = (std::max)(1.0f, static_cast<float>(activeSize) * 0.25f);
+    } else if (m_mode == ToolId::Brush && m_style == BrushStyle::Calligraphy) {
+        const float calligRy = (std::max)(0.5f, static_cast<float>(activeSize) * 0.18f);
+        step = (std::max)(0.5f, (std::min)(1.5f, calligRy * 0.15f));
+    } else if (activeSize > 2) {
+        step = (std::max)(0.5f, static_cast<float>(activeSize) * 0.15f);
     }
 
     const int32_t steps = (dist <= 1e-4f) ? 1 : (std::max)(1, static_cast<int32_t>(std::ceil(dist / step)));
@@ -341,15 +365,16 @@ void BrushTool::StampDab(ToolContext& ctx, float cx, float cy) {
     core::PixelBuffer& buf = layer->buffer;
     const core::SelectionMask& sel = ctx.doc->Selection();
     const bool hasSel = sel.HasSelection();
+    const int32_t activeSize = Size();
 
-    if (m_size == 1 && (m_mode == ToolId::Pencil || m_mode == ToolId::Eraser)) {
+    if (activeSize == 1 && (m_mode == ToolId::Pencil || m_mode == ToolId::Eraser)) {
         const int32_t px = static_cast<int32_t>(std::floor(cx));
         const int32_t py = static_cast<int32_t>(std::floor(cy));
         StampPixel(buf, sel, hasSel, px, py, 1.0f);
         return;
     }
 
-    const float radius = static_cast<float>(m_size) * 0.5f;
+    const float radius = static_cast<float>(activeSize) * 0.5f;
     const int32_t pad = static_cast<int32_t>(std::ceil(radius + 1.5f));
     const int32_t minX = (std::max)(0, static_cast<int32_t>(std::floor(cx)) - pad);
     const int32_t minY = (std::max)(0, static_cast<int32_t>(std::floor(cy)) - pad);
@@ -364,58 +389,71 @@ void BrushTool::StampDab(ToolContext& ctx, float cx, float cy) {
     const float cosA = std::cos(angleRad);
     const float sinA = std::sin(angleRad);
     const float calligRx = (std::max)(0.5f, radius);
-    const float calligRy = (std::max)(0.5f, static_cast<float>(m_size) * 0.18f);
+    const float calligRy = (std::max)(0.5f, static_cast<float>(activeSize) * 0.18f);
     const float calligMinR = (std::min)(calligRx, calligRy);
+    const float rLimit = (m_mode == ToolId::Pencil && !m_antiAlias) ? radius : (radius + 0.5f);
+    const float rLimitSq = rLimit * rLimit;
+    const float calligLimit = (std::max)(calligRx, calligRy) * (1.0f + 0.5f / calligMinR);
+    const float calligLimitSq = calligLimit * calligLimit;
 
     for (int32_t py = minY; py <= maxY; ++py) {
+        const float dy = (static_cast<float>(py) + 0.5f) - cy;
+        const float dySq = dy * dy;
         for (int32_t px = minX; px <= maxX; ++px) {
             const float dx = (static_cast<float>(px) + 0.5f) - cx;
-            const float dy = (static_cast<float>(py) + 0.5f) - cy;
+            const float distSq = dx * dx + dySq;
             float cov = 0.0f;
 
             if (m_mode == ToolId::Pencil) {
-                const float d = std::sqrt(dx * dx + dy * dy);
+                if (distSq > rLimitSq) {
+                    continue;
+                }
+                const float d = std::sqrt(distSq);
                 if (m_antiAlias) {
                     cov = Clamp01(radius + 0.5f - d);
                 } else {
                     cov = (d <= radius) ? 1.0f : 0.0f;
                 }
             } else if (m_mode == ToolId::Eraser) {
-                const float d = std::sqrt(dx * dx + dy * dy);
+                if (distSq > rLimitSq) {
+                    continue;
+                }
+                const float d = std::sqrt(distSq);
                 cov = Clamp01(radius + 0.5f - d);
             } else {
                 // ToolId::Brush styles
                 switch (m_style) {
-                case BrushStyle::Round: {
-                    const float d = std::sqrt(dx * dx + dy * dy);
+                case BrushStyle::Round:
+                case BrushStyle::Marker:
+                case BrushStyle::Airbrush:
+                default: {
+                    if (distSq > rLimitSq) {
+                        continue;
+                    }
+                    const float d = std::sqrt(distSq);
                     cov = Clamp01(radius + 0.5f - d);
                     break;
                 }
                 case BrushStyle::Calligraphy: {
+                    if (distSq > calligLimitSq) {
+                        continue;
+                    }
                     const float u = dx * cosA + dy * sinA;
                     const float v = -dx * sinA + dy * cosA;
                     const float nd = std::sqrt((u / calligRx) * (u / calligRx) + (v / calligRy) * (v / calligRy));
                     cov = Clamp01((1.0f - nd) * calligMinR + 0.5f);
                     break;
                 }
-                case BrushStyle::Marker: {
-                    const float d = std::sqrt(dx * dx + dy * dy);
-                    cov = Clamp01(radius + 0.5f - d);
-                    break;
-                }
                 case BrushStyle::OilCrayon: {
-                    const float d = std::sqrt(dx * dx + dy * dy);
+                    if (distSq > rLimitSq) {
+                        continue;
+                    }
+                    const float d = std::sqrt(distSq);
                     if (d <= radius + 0.5f) {
                         const float edge = Clamp01((radius + 0.5f - d) / (std::max)(1.0f, radius * 0.45f));
                         const float grain = OilCrayonGrain(px, py);
                         cov = Clamp01((edge * 1.15f - grain * 0.55f) * 1.5f);
                     }
-                    break;
-                }
-                case BrushStyle::Airbrush:
-                default: {
-                    const float d = std::sqrt(dx * dx + dy * dy);
-                    cov = Clamp01(radius + 0.5f - d);
                     break;
                 }
                 }
@@ -437,9 +475,10 @@ void BrushTool::StampAirbrushDab(ToolContext& ctx, float cx, float cy) {
     core::PixelBuffer& buf = layer->buffer;
     const core::SelectionMask& sel = ctx.doc->Selection();
     const bool hasSel = sel.HasSelection();
+    const int32_t activeSize = Size();
 
-    const float radius = (std::max)(1.0f, static_cast<float>(m_size) * 0.5f);
-    const int32_t count = (std::max)(8, (std::min)(96, m_size * 2));
+    const float radius = (std::max)(1.0f, static_cast<float>(activeSize) * 0.5f);
+    const int32_t count = (std::max)(8, (std::min)(96, activeSize * 2));
 
     for (int32_t i = 0; i < count; ++i) {
         const float u1 = NextRand01();
@@ -479,8 +518,17 @@ void BrushTool::StampPixel(
         return;
     }
 
-    EnsureTileCaptured(buf, FloorDiv(px, kTileSize), FloorDiv(py, kTileSize));
-    const float prevCov = ReadStrokeCoverage(px, py);
+    const int32_t tx = FloorDiv(px, kTileSize);
+    const int32_t ty = FloorDiv(py, kTileSize);
+    ResolveTile(buf, tx, ty);
+    if (!m_hasCachedTile || !m_cachedBeforeTile || !m_cachedCovTile) {
+        return;
+    }
+
+    const int32_t lx = px - tx * kTileSize;
+    const int32_t ly = py - ty * kTileSize;
+    const size_t covIdx = static_cast<size_t>(ly) * static_cast<size_t>(kTileSize) + static_cast<size_t>(lx);
+    const float prevCov = (*m_cachedCovTile)[covIdx];
     float newCov = prevCov;
 
     if (m_mode == ToolId::Brush && m_style == BrushStyle::Marker) {
@@ -495,10 +543,10 @@ void BrushTool::StampPixel(
     if (newCov <= prevCov + 1e-6f && prevCov > 0.0f) {
         return;
     }
-    WriteStrokeCoverage(px, py, newCov);
+    (*m_cachedCovTile)[covIdx] = newCov;
 
-    const core::ColorBGRA before = ReadBeforePixel(px, py);
     if (m_mode == ToolId::Eraser) {
+        const core::ColorBGRA before = m_cachedBeforeTile->GetPixel(lx, ly);
         const float eraseAmount = Clamp01(newCov * m_opacity * selFactor);
         const uint8_t newA = static_cast<uint8_t>(std::lround(static_cast<float>(before.a) * (1.0f - eraseAmount)));
         const core::ColorBGRA out = (newA == 0)
@@ -510,9 +558,14 @@ void BrushTool::StampPixel(
         if (m_mode == ToolId::Brush && m_style == BrushStyle::Marker) {
             toolOp *= 0.6f;
         }
-        const float effOp = Clamp01(newCov * toolOp * selFactor);
-        buf.SetPixel(px, py, before);
-        buf.BlendPixel(px, py, m_strokeColor, effOp);
+        if (newCov == 1.0f && toolOp == 1.0f && selFactor == 1.0f && m_strokeColor.a == 255) {
+            buf.SetPixel(px, py, m_strokeColor);
+        } else {
+            const core::ColorBGRA before = m_cachedBeforeTile->GetPixel(lx, ly);
+            const float effOp = Clamp01(newCov * toolOp * selFactor);
+            buf.SetPixel(px, py, before);
+            buf.BlendPixel(px, py, m_strokeColor, effOp);
+        }
     }
 
     m_dirtyRect = m_dirtyRect.Union(core::RectI{px, py, 1, 1});
@@ -520,6 +573,9 @@ void BrushTool::StampPixel(
 
 void BrushTool::EnsureTileCaptured(const core::PixelBuffer& buf, int32_t tx, int32_t ty) {
     const uint64_t key = MakeTileKey(tx, ty);
+    if (m_hasCachedTile && m_cachedTileKey == key) {
+        return;
+    }
     if (m_beforeTiles.find(key) != m_beforeTiles.end()) {
         return;
     }
@@ -535,39 +591,37 @@ void BrushTool::EnsureTileCaptured(const core::PixelBuffer& buf, int32_t tx, int
     m_beforeTiles.emplace(key, std::move(tile));
 }
 
-core::ColorBGRA BrushTool::ReadBeforePixel(int32_t x, int32_t y) const noexcept {
-    const int32_t tx = FloorDiv(x, kTileSize);
-    const int32_t ty = FloorDiv(y, kTileSize);
-    const auto it = m_beforeTiles.find(MakeTileKey(tx, ty));
-    if (it == m_beforeTiles.end()) {
-        return core::ColorBGRA{0, 0, 0, 0};
-    }
-    return it->second.GetPixel(x - tx * kTileSize, y - ty * kTileSize);
-}
-
-float BrushTool::ReadStrokeCoverage(int32_t x, int32_t y) const noexcept {
-    const int32_t tx = FloorDiv(x, kTileSize);
-    const int32_t ty = FloorDiv(y, kTileSize);
-    const auto it = m_strokeCovTiles.find(MakeTileKey(tx, ty));
-    if (it == m_strokeCovTiles.end()) {
-        return 0.0f;
-    }
-    const int32_t lx = x - tx * kTileSize;
-    const int32_t ly = y - ty * kTileSize;
-    return it->second[static_cast<size_t>(ly) * static_cast<size_t>(kTileSize) + static_cast<size_t>(lx)];
-}
-
-void BrushTool::WriteStrokeCoverage(int32_t x, int32_t y, float cov) {
-    const int32_t tx = FloorDiv(x, kTileSize);
-    const int32_t ty = FloorDiv(y, kTileSize);
+void BrushTool::ResolveTile(const core::PixelBuffer& buf, int32_t tx, int32_t ty) {
     const uint64_t key = MakeTileKey(tx, ty);
-    auto it = m_strokeCovTiles.find(key);
-    if (it == m_strokeCovTiles.end()) {
-        it = m_strokeCovTiles.emplace(key, std::vector<float>(static_cast<size_t>(kTileSize) * kTileSize, 0.0f)).first;
+    if (m_hasCachedTile && m_cachedTileKey == key) {
+        return;
     }
-    const int32_t lx = x - tx * kTileSize;
-    const int32_t ly = y - ty * kTileSize;
-    it->second[static_cast<size_t>(ly) * static_cast<size_t>(kTileSize) + static_cast<size_t>(lx)] = cov;
+    auto beforeIt = m_beforeTiles.find(key);
+    if (beforeIt == m_beforeTiles.end()) {
+        const int32_t rx = tx * kTileSize;
+        const int32_t ry = ty * kTileSize;
+        const int32_t rw = (std::min)(kTileSize, buf.Width() - rx);
+        const int32_t rh = (std::min)(kTileSize, buf.Height() - ry);
+        if (rw <= 0 || rh <= 0) {
+            m_hasCachedTile = false;
+            m_cachedTileKey = 0;
+            m_cachedBeforeTile = nullptr;
+            m_cachedCovTile = nullptr;
+            return;
+        }
+        core::PixelBuffer tile = buf.CopyRegion(core::RectI{rx, ry, rw, rh});
+        tile.ClearDirty();
+        beforeIt = m_beforeTiles.emplace(key, std::move(tile)).first;
+    }
+    auto covIt = m_strokeCovTiles.find(key);
+    if (covIt == m_strokeCovTiles.end()) {
+        covIt = m_strokeCovTiles.emplace(
+            key, std::vector<float>(static_cast<size_t>(kTileSize) * kTileSize, 0.0f)).first;
+    }
+    m_hasCachedTile = true;
+    m_cachedTileKey = key;
+    m_cachedBeforeTile = &beforeIt->second;
+    m_cachedCovTile = &covIt->second;
 }
 
 float BrushTool::NextRand01() noexcept {
@@ -583,6 +637,10 @@ float BrushTool::NextRand01() noexcept {
 void BrushTool::ResetStrokeState() noexcept {
     m_beforeTiles.clear();
     m_strokeCovTiles.clear();
+    m_hasCachedTile = false;
+    m_cachedTileKey = 0;
+    m_cachedBeforeTile = nullptr;
+    m_cachedCovTile = nullptr;
     m_dirtyRect = core::RectI{};
     m_activeLayerId = 0;
 }

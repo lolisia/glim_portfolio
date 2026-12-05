@@ -3,8 +3,10 @@
 #include "../LayoutMetrics.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 #include <vector>
 
 #ifdef _DEBUG
@@ -31,6 +33,32 @@ int ParseIntClamped(const CString& text, int minV, int maxV, bool& ok)
     }
     ok = true;
     return (std::max)(minV, (std::min)(maxV, static_cast<int>(val)));
+}
+
+std::unordered_map<HWND, std::chrono::steady_clock::time_point>& GetHueLastPresentMap()
+{
+    static std::unordered_map<HWND, std::chrono::steady_clock::time_point> map;
+    return map;
+}
+
+void FramePaceHueUpdateWindow(HWND hWnd)
+{
+    if (!hWnd || !::IsWindow(hWnd))
+    {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    auto& map = GetHueLastPresentMap();
+    auto it = map.find(hWnd);
+    const bool elapsed = (it == map.end()) ||
+        (std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count() >= 8);
+    MSG peekMsg{};
+    const bool queueEmpty = (::PeekMessageW(&peekMsg, hWnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) == FALSE);
+    if (elapsed || queueEmpty)
+    {
+        map[hWnd] = now;
+        ::UpdateWindow(hWnd);
+    }
 }
 
 } // namespace
@@ -161,6 +189,10 @@ int HueOrbit::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 void HueOrbit::OnDestroy()
 {
+    if (m_hWnd)
+    {
+        GetHueLastPresentMap().erase(m_hWnd);
+    }
     DiscardDeviceResources();
     m_labelFormat.Reset();
     m_dwriteFactory.Reset();
@@ -479,6 +511,10 @@ void HueOrbit::ApplyPointer(CPoint pt, bool lockZone, bool isFinalRelease)
         {
             m_onColorChanged(Color(), isFinalRelease);
         }
+        if (m_dragging && !isFinalRelease)
+        {
+            FramePaceHueUpdateWindow(m_hWnd);
+        }
     }
     else if (m_dragZone == HueOrbitZone::SvSquare)
     {
@@ -489,6 +525,10 @@ void HueOrbit::ApplyPointer(CPoint pt, bool lockZone, bool isFinalRelease)
         if (m_onColorChanged)
         {
             m_onColorChanged(Color(), isFinalRelease);
+        }
+        if (m_dragging && !isFinalRelease)
+        {
+            FramePaceHueUpdateWindow(m_hWnd);
         }
     }
     else if (isFinalRelease && m_onColorChanged)
@@ -652,7 +692,7 @@ bool HueOrbit::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {

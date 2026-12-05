@@ -1029,6 +1029,93 @@ TEST_CASE(ImageIO_FileRoundTrips_PngJpegBmpGifTiff) {
     }
 }
 
+TEST_CASE(Benchmark_4KDirtyRectCompositeSpeedup) {
+    constexpr int32_t kW = 3840;
+    constexpr int32_t kH = 2160;
+    const RectI dirty{1000, 1000, 128, 128};
+
+    Document doc;
+    ASSERT_TRUE(doc.NewDocument(kW, kH, ColorBGRA{210, 225, 240, 255}));
+
+    const size_t mulIdx = doc.AddLayer(L"MultiplyLayer", std::nullopt, ColorBGRA{0, 0, 0, 0});
+    Layer* mulLayer = doc.GetLayer(mulIdx);
+    ASSERT_TRUE(mulLayer != nullptr);
+    mulLayer->blendMode = BlendMode::Multiply;
+    mulLayer->opacity = 0.85f;
+    for (int32_t y = 0; y < kH; ++y) {
+        uint8_t* row = mulLayer->buffer.RowPtr(y);
+        for (int32_t x = 0; x < kW; ++x) {
+            uint8_t* p = row + static_cast<size_t>(x) * 4ULL;
+            p[0] = static_cast<uint8_t>(120 + ((x + y) & 0x7F));
+            p[1] = static_cast<uint8_t>(110 + ((x * 3 + y) & 0x7F));
+            p[2] = static_cast<uint8_t>(130 + ((x + y * 5) & 0x7F));
+            p[3] = 220;
+        }
+    }
+
+    const size_t topIdx = doc.AddLayer(L"TranslucentTop", std::nullopt, ColorBGRA{0, 0, 0, 0});
+    Layer* topLayer = doc.GetLayer(topIdx);
+    ASSERT_TRUE(topLayer != nullptr);
+    topLayer->blendMode = BlendMode::Normal;
+    topLayer->opacity = 0.65f;
+    for (int32_t y = 0; y < kH; ++y) {
+        uint8_t* row = topLayer->buffer.RowPtr(y);
+        for (int32_t x = 0; x < kW; ++x) {
+            uint8_t* p = row + static_cast<size_t>(x) * 4ULL;
+            p[0] = static_cast<uint8_t>(40 + ((x * 7) & 0x7F));
+            p[1] = static_cast<uint8_t>(160 + ((y * 3) & 0x3F));
+            p[2] = static_cast<uint8_t>(200 + ((x ^ y) & 0x2F));
+            p[3] = 140;
+        }
+    }
+
+    // Warmup full composite
+    doc.Composite(std::nullopt);
+
+    // Mutate pixels inside dirty rect, run incremental composite, and verify pixel-for-pixel match with full composite
+    for (int32_t y = dirty.y + 16; y < dirty.Bottom() - 16; ++y) {
+        for (int32_t x = dirty.x + 16; x < dirty.Right() - 16; ++x) {
+            topLayer->buffer.SetPixel(x, y, ColorBGRA{250, 80, 30, 190});
+        }
+    }
+    doc.Composite(dirty);
+    const PixelBuffer dirtySlice = doc.CompositeBuffer().CopyRegion(dirty);
+    ASSERT_EQ(dirtySlice.Width(), dirty.w);
+    ASSERT_EQ(dirtySlice.Height(), dirty.h);
+
+    doc.Composite(std::nullopt);
+    for (int32_t y = 0; y < dirty.h; ++y) {
+        for (int32_t x = 0; x < dirty.w; ++x) {
+            ASSERT_TRUE(doc.CompositeBuffer().GetPixel(dirty.x + x, dirty.y + y) == dirtySlice.GetPixel(x, y));
+        }
+    }
+
+    // Benchmark full composite vs dirty-rect composite
+    constexpr int kFullIters = 5;
+    const auto fullStart = std::chrono::steady_clock::now();
+    for (int i = 0; i < kFullIters; ++i) {
+        doc.Composite(std::nullopt);
+    }
+    const auto fullEnd = std::chrono::steady_clock::now();
+    const double fullAvgMs = std::chrono::duration<double, std::milli>(fullEnd - fullStart).count() / kFullIters;
+
+    constexpr int kDirtyIters = 20;
+    const auto dirtyStart = std::chrono::steady_clock::now();
+    for (int i = 0; i < kDirtyIters; ++i) {
+        doc.Composite(dirty);
+    }
+    const auto dirtyEnd = std::chrono::steady_clock::now();
+    const double dirtyAvgMs = std::chrono::duration<double, std::milli>(dirtyEnd - dirtyStart).count() / kDirtyIters;
+
+    const double speedup = (dirtyAvgMs > 0.0) ? (fullAvgMs / dirtyAvgMs) : 9999.0;
+    std::cout << "             [4K Dirty-Rect Benchmark] dirtyAvg=" << dirtyAvgMs
+              << " ms, fullAvg=" << fullAvgMs
+              << " ms, speedup=" << speedup << "x\n";
+
+    ASSERT_TRUE(dirtyAvgMs < 1.0);
+    ASSERT_TRUE(speedup >= 15.0);
+}
+
 int main() {
     return ::mypaint::test::RunAllTests();
 }

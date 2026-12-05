@@ -15,6 +15,7 @@
 #include "tools/TextTool.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -699,6 +700,186 @@ TEST_CASE(TextTool_Input_RasterizerCommit_Selection_And_UndoRedo) {
     ASSERT_TRUE(textTool.OnKeyDown(rig.ctx, kVkEscape, false, false, false));
     ASSERT_FALSE(textTool.IsActive());
     ASSERT_EQ(rasterizer.callCount, 1);
+}
+
+TEST_CASE(BrushTool_PerModeIndependentSizes) {
+    // R2 #5: Switching Brush -> Pencil -> Brush -> Eraser -> Brush preserves per-mode sizes
+    TestRig rig(128, 128, ColorBGRA{0, 0, 0, 0});
+    BrushTool tool(ToolId::Brush);
+    tool.SetBrushStyle(BrushStyle::Round);
+    tool.SetOpacity(1.0f);
+
+    tool.SetSize(32);
+    ASSERT_EQ(tool.Size(), 32);
+
+    // Switch to Pencil (size 4), verify Brush's 32 is not clobbered
+    tool.SetMode(ToolId::Pencil);
+    ASSERT_EQ(tool.Id(), ToolId::Pencil);
+    tool.SetSize(4);
+    ASSERT_EQ(tool.Size(), 4);
+
+    // Pencil clamps to [1..8] without affecting Brush or Eraser
+    tool.SetSize(64);
+    ASSERT_EQ(tool.Size(), 8);
+    tool.SetSize(4);
+    ASSERT_EQ(tool.Size(), 4);
+
+    // Switch back to Brush -> still 32
+    tool.SetMode(ToolId::Brush);
+    ASSERT_EQ(tool.Id(), ToolId::Brush);
+    ASSERT_EQ(tool.Size(), 32);
+
+    // Switch to Eraser (size 24)
+    tool.SetMode(ToolId::Eraser);
+    ASSERT_EQ(tool.Id(), ToolId::Eraser);
+    tool.SetSize(24);
+    ASSERT_EQ(tool.Size(), 24);
+
+    // Cycle back through Brush, Pencil, Eraser and confirm all three sizes remain independent
+    tool.SetMode(ToolId::Brush);
+    ASSERT_EQ(tool.Size(), 32);
+    tool.SetMode(ToolId::Pencil);
+    ASSERT_EQ(tool.Size(), 4);
+    tool.SetMode(ToolId::Eraser);
+    ASSERT_EQ(tool.Size(), 24);
+
+    // Verify Brush strokes use size 32 after cycling from Pencil(4)
+    tool.SetMode(ToolId::Brush);
+    tool.OnPointerDown(rig.ctx, PointerEvent{{64.0f, 64.0f}, 0});
+    tool.OnPointerUp(rig.ctx, PointerEvent{{64.0f, 64.0f}, 0});
+    // Radius is 16px: pixel 12px from center must be painted, whereas Pencil(4) radius=2px would leave it empty
+    ASSERT_TRUE(rig.doc.ActiveLayer()->buffer.GetPixel(76, 64).a > 0);
+}
+
+TEST_CASE(BrushTool_LargeCalligraphyContinuity) {
+    // R2 #10: Large (size = 64) Calligraphy stroke produces continuous, non-scalloped coverage
+    // perpendicular to the nib major axis.
+    {
+        TestRig rig(256, 256, ColorBGRA{0, 0, 0, 0});
+        BrushTool callig(ToolId::Brush);
+        callig.SetBrushStyle(BrushStyle::Calligraphy);
+        callig.SetSize(64);
+        callig.SetOpacity(1.0f);
+        callig.SetAngleDeg(0.0f); // Wide horizontally (rx=32), thin vertically (ry=11.52)
+
+        // Vertical stroke perpendicular to horizontal nib
+        callig.OnPointerDown(rig.ctx, PointerEvent{{128.0f, 40.0f}, 0});
+        callig.OnPointerMove(rig.ctx, PointerEvent{{128.0f, 200.0f}, 0});
+        callig.OnPointerUp(rig.ctx, PointerEvent{{128.0f, 200.0f}, 0});
+
+        const PixelBuffer& buf = rig.doc.ActiveLayer()->buffer;
+        // Centerline and near-edge columns (dx = +/-29 out of rx=32) must have zero scalloped gaps
+        for (int32_t y = 50; y <= 190; ++y) {
+            ASSERT_EQ(buf.GetPixel(128, y).a, uint8_t{255});
+            ASSERT_EQ(buf.GetPixel(128 - 29, y).a, uint8_t{255});
+            ASSERT_EQ(buf.GetPixel(128 + 29, y).a, uint8_t{255});
+        }
+    }
+
+    // 45-degree nib with perpendicular (-45 deg) diagonal stroke
+    {
+        TestRig rig(256, 256, ColorBGRA{0, 0, 0, 0});
+        BrushTool callig(ToolId::Brush);
+        callig.SetBrushStyle(BrushStyle::Calligraphy);
+        callig.SetSize(64);
+        callig.SetOpacity(1.0f);
+        callig.SetAngleDeg(45.0f);
+
+        callig.OnPointerDown(rig.ctx, PointerEvent{{60.0f, 180.0f}, 0});
+        callig.OnPointerMove(rig.ctx, PointerEvent{{180.0f, 60.0f}, 0});
+        callig.OnPointerUp(rig.ctx, PointerEvent{{180.0f, 60.0f}, 0});
+
+        const PixelBuffer& buf = rig.doc.ActiveLayer()->buffer;
+        // Sample parallel offset track (+14, +14) along the nib major axis across the diagonal stroke
+        for (int32_t t = 15; t <= 105; ++t) {
+            const int32_t cx = 60 + t;
+            const int32_t cy = 180 - t;
+            ASSERT_EQ(buf.GetPixel(cx, cy).a, uint8_t{255});
+            ASSERT_EQ(buf.GetPixel(cx + 14, cy + 14).a, uint8_t{255});
+            ASSERT_EQ(buf.GetPixel(cx - 14, cy - 14).a, uint8_t{255});
+        }
+    }
+}
+
+TEST_CASE(TextTool_LargeFontBoxHeightAndMultiLineCommit) {
+    // R2 #12: Large 72pt MakeDefaultBox height >= scaled line height and multi-line/expanded box commits cleanly
+    TestRig rig(600, 480, ColorBGRA{0, 0, 0, 0});
+    StubTextRasterizer rasterizer;
+    rig.ctx.textRasterizer = &rasterizer;
+
+    TextTool textTool;
+    textTool.SetFontFamily(L"Segoe UI");
+    textTool.SetFontSizePt(72.0f);
+
+    textTool.OnPointerDown(rig.ctx, PointerEvent{{20.0f, 20.0f}, 0});
+    textTool.OnPointerUp(rig.ctx, PointerEvent{{20.0f, 20.0f}, 0});
+    ASSERT_TRUE(textTool.IsActive());
+
+    const int32_t minExpectedH = static_cast<int32_t>(std::ceil(72.0f * (96.0f / 72.0f) * 1.5f));
+    ASSERT_TRUE(textTool.EditBox().h >= minExpectedH);
+
+    // Also test 120pt large font scales beyond old 48/2x baseline safely
+    TextTool hugeTool;
+    hugeTool.SetFontSizePt(120.0f);
+    hugeTool.OnPointerDown(rig.ctx, PointerEvent{{20.0f, 20.0f}, 0});
+    hugeTool.OnPointerUp(rig.ctx, PointerEvent{{20.0f, 20.0f}, 0});
+    const int32_t minHugeH = static_cast<int32_t>(std::ceil(120.0f * (96.0f / 72.0f) * 1.5f));
+    ASSERT_TRUE(hugeTool.EditBox().h >= minHugeH);
+    hugeTool.Cancel(rig.ctx);
+
+    // Simulate multi-line expansion of EditBox and commit via StubTextRasterizer
+    const RectI expandedBox{20, 20, 320, 320};
+    textTool.SetEditBox(expandedBox);
+    textTool.SetText(L"Line 1\nLine 2\nLine 3");
+    textTool.Commit(rig.ctx);
+
+    ASSERT_FALSE(textTool.IsActive());
+    ASSERT_EQ(rasterizer.callCount, 1);
+    ASSERT_EQ(rasterizer.lastText, L"Line 1\nLine 2\nLine 3");
+    ASSERT_NEAR(rasterizer.lastFontSizePt, 72.0f, 1e-4f);
+    ASSERT_EQ(rasterizer.lastMaxW, expandedBox.w);
+    ASSERT_EQ(rasterizer.lastMaxH, expandedBox.h);
+    ASSERT_EQ(rig.history.UndoCount(), size_t{1});
+    ASSERT_TRUE(CountNonEmptyPixels(rig.doc.ActiveLayer()->buffer, expandedBox) > 0);
+}
+
+TEST_CASE(Benchmark_BrushDragThroughput) {
+    // R1 Benchmark 2: 2048x2048 document, 100 OnPointerMove steps, size=48 Round brush, deferComposite=true
+    TestRig rig(2048, 2048, ColorBGRA{255, 255, 255, 255});
+    rig.ctx.deferComposite = true;
+
+    BrushTool brush(ToolId::Brush);
+    brush.SetBrushStyle(BrushStyle::Round);
+    brush.SetSize(48);
+    brush.SetOpacity(1.0f);
+
+    brush.OnPointerDown(rig.ctx, PointerEvent{{100.0f, 100.0f}, 0});
+    ASSERT_TRUE(brush.IsActive());
+
+    constexpr int kMoves = 100;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 1; i <= kMoves; ++i) {
+        const float pos = 100.0f + static_cast<float>(i) * 16.0f;
+        brush.OnPointerMove(rig.ctx, PointerEvent{{pos, pos}, 0});
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const double avgMoveMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / kMoves;
+
+    brush.OnPointerUp(rig.ctx, PointerEvent{{1700.0f, 1700.0f}, 0});
+    ASSERT_FALSE(brush.IsActive());
+    ASSERT_EQ(rig.history.UndoCount(), size_t{1});
+
+    const PixelBuffer& layerBuf = rig.doc.ActiveLayer()->buffer;
+    const PixelBuffer& compBuf = rig.doc.CompositeBuffer();
+    ASSERT_TRUE(layerBuf.GetPixel(100, 100) == rig.ctx.primaryColor);
+    ASSERT_TRUE(layerBuf.GetPixel(900, 900) == rig.ctx.primaryColor);
+    ASSERT_TRUE(layerBuf.GetPixel(1700, 1700) == rig.ctx.primaryColor);
+    ASSERT_TRUE(compBuf.GetPixel(900, 900) == rig.ctx.primaryColor);
+    ASSERT_TRUE(layerBuf.GetPixel(10, 10) == (ColorBGRA{255, 255, 255, 255}));
+
+    std::cout << "             [2K Brush Drag Benchmark] avgMove=" << avgMoveMs
+              << " ms/move (" << kMoves << " moves, size=48)\n";
+    ASSERT_TRUE(avgMoveMs < 1.0);
 }
 
 // ============================================================================

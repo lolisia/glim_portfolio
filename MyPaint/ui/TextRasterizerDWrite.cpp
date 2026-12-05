@@ -2,6 +2,7 @@
 #include "TextRasterizerDWrite.h"
 
 #include <algorithm>
+#include <cmath>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -72,8 +73,8 @@ core::PixelBuffer TextRasterizerDWrite::Rasterize(
         return core::PixelBuffer{};
     }
 
-    const int32_t w = (std::max)(1, (std::min)(maxWidthPx, 8192));
-    const int32_t h = (std::max)(1, (std::min)(maxHeightPx, 8192));
+    int32_t w = (std::max)(1, (std::min)(maxWidthPx, 8192));
+    int32_t h = (std::max)(1, (std::min)(maxHeightPx, 8192));
     const float dipSize = (std::max)(4.0f, fontSizePt) * (96.0f / 72.0f);
     const wchar_t* family = fontFamily.empty() ? L"Segoe UI" : fontFamily.c_str();
 
@@ -111,6 +112,24 @@ core::PixelBuffer TextRasterizerDWrite::Rasterize(
     {
         const DWRITE_TEXT_RANGE fullRange{ 0u, static_cast<UINT32>(text.size()) };
         textLayout->SetUnderline(TRUE, fullRange);
+    }
+
+    DWRITE_TEXT_METRICS metrics{};
+    if (SUCCEEDED(textLayout->GetMetrics(&metrics)))
+    {
+        const int32_t neededW = (std::min)(8192, static_cast<int32_t>(std::ceil(metrics.width)));
+        if (neededW > w)
+        {
+            w = neededW;
+            textLayout->SetMaxWidth(static_cast<float>(w));
+            textLayout->GetMetrics(&metrics);
+        }
+        const int32_t neededH = (std::min)(8192, static_cast<int32_t>(std::ceil(metrics.height)));
+        if (neededH > h)
+        {
+            h = neededH;
+            textLayout->SetMaxHeight(static_cast<float>(h));
+        }
     }
 
     Microsoft::WRL::ComPtr<IWICBitmap> wicBitmap;

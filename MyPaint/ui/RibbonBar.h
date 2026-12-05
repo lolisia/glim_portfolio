@@ -48,7 +48,8 @@ enum class RibbonCommand : uint8_t {
     GrabCutApply,
     GrabCutExtract,
     GrabCutToMask,
-    GrabCutCancelOrClear
+    GrabCutCancelOrClear,
+    Deselect
 };
 
 class RibbonBar : public CWnd
@@ -180,6 +181,7 @@ private:
     void EnsureIconsLoaded();
     void PopulateFontCombo();
     void UpdateFontComboFont();
+    int32_t ActiveBrushToolSize() const noexcept;
 
     void RebuildLayout(int clientW, int clientH);
     void UpdateContextControlVisibility();

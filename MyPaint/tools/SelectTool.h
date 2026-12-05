@@ -32,6 +32,7 @@ public:
     bool HasFloatingSelection() const noexcept { return m_hasFloating; }
     core::RectI FloatingRect() const noexcept { return m_floatingRect; }
     const core::PixelBuffer& FloatingBuffer() const noexcept { return m_floatingBuffer; }
+    uint64_t FloatingVersion() const noexcept { return m_floatingVersion; }
 
     bool DeleteSelection(ToolContext& ctx);
 
@@ -80,6 +81,7 @@ private:
     uint64_t m_liftLayerId = 0;
     core::RectI m_liftBeforeRect{};
     core::PixelBuffer m_liftBeforeSlice;
+    uint64_t m_floatingVersion = 0;
 };
 
 } // namespace mypaint::tools

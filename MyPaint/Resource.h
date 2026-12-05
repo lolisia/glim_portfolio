@@ -43,11 +43,12 @@
 #define ID_CMD_VIEW_RULER               32779
 #define ID_CMD_VIEW_ZOOM_FIT            32780
 #define ID_CMD_VIEW_ZOOM_100            32781
+#define ID_CMD_EDIT_DESELECT            32782
 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        229
-#define _APS_NEXT_COMMAND_VALUE         32782
+#define _APS_NEXT_COMMAND_VALUE         32783
 #define _APS_NEXT_CONTROL_VALUE         1000
 #define _APS_NEXT_SYMED_VALUE           101
 #endif

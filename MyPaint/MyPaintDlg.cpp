@@ -81,6 +81,82 @@ struct EmptyDlgTemplate
 };
 #pragma pack(pop)
 
+void ApplyDwmThemeToWindow(HWND hWnd, mypaint::ui::ThemeMode mode) noexcept
+{
+    if (!hWnd)
+    {
+        return;
+    }
+    const BOOL dark = (mode == mypaint::ui::ThemeMode::Dark) ? TRUE : FALSE;
+    const HRESULT hr = ::DwmSetWindowAttribute(
+        hWnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        &dark,
+        sizeof(dark));
+    if (FAILED(hr))
+    {
+        constexpr DWORD kLegacyImmersiveDarkMode = 19;
+        ::DwmSetWindowAttribute(hWnd, kLegacyImmersiveDarkMode, &dark, sizeof(dark));
+    }
+}
+
+void DrawThemedDialogButton(LPDRAWITEMSTRUCT lpDrawItem, mypaint::ui::ThemeMode mode)
+{
+    if (!lpDrawItem || lpDrawItem->CtlType != ODT_BUTTON || !lpDrawItem->hDC)
+    {
+        return;
+    }
+    const auto& pal = mypaint::ui::Theme::GetPalette(mode);
+    const bool isPrimary = (lpDrawItem->CtlID == IDOK) || ((lpDrawItem->itemState & ODS_DEFAULT) != 0);
+    const bool isPressed = (lpDrawItem->itemState & ODS_SELECTED) != 0;
+    const bool isFocused = (lpDrawItem->itemState & ODS_FOCUS) != 0;
+    const bool isDisabled = (lpDrawItem->itemState & ODS_DISABLED) != 0;
+
+    uint32_t bgRgb = pal.elevatedSurface;
+    uint32_t borderRgb = pal.hairlineBorder;
+    uint32_t textRgb = pal.textPrimary;
+    if (isPrimary)
+    {
+        bgRgb = isDisabled ? pal.hairlineBorder : (isPressed ? 0x1D4ED8u : pal.accentCobalt);
+        borderRgb = bgRgb;
+        textRgb = isDisabled ? pal.textSecondary : 0xFFFFFFu;
+    }
+    else
+    {
+        bgRgb = isPressed ? pal.hairlineBorder : pal.elevatedSurface;
+        borderRgb = pal.hairlineBorder;
+        textRgb = isDisabled ? pal.textSecondary : pal.textPrimary;
+    }
+
+    CDC dc;
+    dc.Attach(lpDrawItem->hDC);
+    CRect rc(lpDrawItem->rcItem);
+    dc.FillSolidRect(&rc, mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+
+    CBrush fillBrush(mypaint::ui::Theme::ToColorRef(bgRgb));
+    CPen borderPen(PS_SOLID, 1, mypaint::ui::Theme::ToColorRef(borderRgb));
+    CBrush* pOldBrush = dc.SelectObject(&fillBrush);
+    CPen* pOldPen = dc.SelectObject(&borderPen);
+    dc.RoundRect(&rc, CPoint(6, 6));
+    dc.SelectObject(pOldPen);
+    dc.SelectObject(pOldBrush);
+
+    wchar_t textBuf[64]{};
+    ::GetWindowTextW(lpDrawItem->hwndItem, textBuf, 64);
+    dc.SetBkMode(TRANSPARENT);
+    dc.SetTextColor(mypaint::ui::Theme::ToColorRef(textRgb));
+    dc.DrawTextW(textBuf, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+    if (isFocused && !(lpDrawItem->itemState & ODS_NOFOCUSRECT))
+    {
+        CRect focusRc(rc);
+        focusRc.DeflateRect(3, 3);
+        dc.DrawFocusRect(&focusRc);
+    }
+
+    dc.Detach();
+}
+
 // ===========================================================================
 // Compact Native Modal JPEG Quality Dialog
 // ===========================================================================
@@ -98,6 +174,12 @@ public:
         InitModalIndirect(&m_template.tmpl, pParent);
     }
 
+    ~CJpegQualityDlg() override
+    {
+        m_panelBgBrush.DeleteObject();
+        m_editBgBrush.DeleteObject();
+    }
+
     int Quality() const noexcept { return m_quality; }
 
 protected:
@@ -105,6 +187,13 @@ protected:
     {
         CDialog::OnInitDialog();
         SetWindowTextW(L"JPEG Quality");
+
+        const auto& pal = mypaint::ui::Theme::GetPalette(m_themeMode);
+        m_panelBgBrush.DeleteObject();
+        m_panelBgBrush.CreateSolidBrush(mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+        m_editBgBrush.DeleteObject();
+        m_editBgBrush.CreateSolidBrush(mypaint::ui::Theme::ToColorRef(pal.elevatedSurface));
+        ApplyDwmThemeToWindow(m_hWnd, m_themeMode);
 
         const int w = mypaint::ui::LayoutMetrics::ScaleDip(320, m_dpi);
         const int h = mypaint::ui::LayoutMetrics::ScaleDip(140, m_dpi);
@@ -136,17 +225,73 @@ protected:
         const int btnW = mypaint::ui::LayoutMetrics::ScaleDip(78, m_dpi);
         const int btnH = mypaint::ui::LayoutMetrics::ScaleDip(26, m_dpi);
         const int btnY = sliderY + mypaint::ui::LayoutMetrics::ScaleDip(36, m_dpi);
-        m_btnOk.Create(L"Save", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+        m_btnOk.Create(L"Save", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             CRect(pad + cw - btnW * 2 - mypaint::ui::LayoutMetrics::ScaleDip(8, m_dpi), btnY,
                   pad + cw - btnW - mypaint::ui::LayoutMetrics::ScaleDip(8, m_dpi), btnY + btnH),
             this, IDOK);
-        m_btnCancel.Create(L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        m_btnCancel.Create(L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             CRect(pad + cw - btnW, btnY, pad + cw, btnY + btnH),
             this, IDCANCEL);
         m_btnOk.SetFont(&m_font);
         m_btnCancel.SetFont(&m_font);
+        SetDefID(IDOK);
         return TRUE;
     }
+
+    afx_msg void OnDestroy()
+    {
+        m_panelBgBrush.DeleteObject();
+        m_editBgBrush.DeleteObject();
+        CDialog::OnDestroy();
+    }
+
+    afx_msg BOOL OnEraseBkgnd(CDC* pDC)
+    {
+        if (pDC)
+        {
+            CRect rc;
+            GetClientRect(&rc);
+            const auto& pal = mypaint::ui::Theme::GetPalette(m_themeMode);
+            pDC->FillSolidRect(&rc, mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+            return TRUE;
+        }
+        return CDialog::OnEraseBkgnd(pDC);
+    }
+
+    afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+    {
+        const auto& pal = mypaint::ui::Theme::GetPalette(m_themeMode);
+        if (pDC)
+        {
+            if (nCtlColor == CTLCOLOR_EDIT)
+            {
+                pDC->SetTextColor(mypaint::ui::Theme::ToColorRef(pal.textPrimary));
+                pDC->SetBkColor(mypaint::ui::Theme::ToColorRef(pal.elevatedSurface));
+                if (m_editBgBrush.GetSafeHandle())
+                {
+                    return static_cast<HBRUSH>(m_editBgBrush.GetSafeHandle());
+                }
+            }
+            else if (nCtlColor == CTLCOLOR_DLG || nCtlColor == CTLCOLOR_STATIC)
+            {
+                pDC->SetTextColor(mypaint::ui::Theme::ToColorRef(pal.textPrimary));
+                pDC->SetBkColor(mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+                pDC->SetBkMode(TRANSPARENT);
+                if (m_panelBgBrush.GetSafeHandle())
+                {
+                    return static_cast<HBRUSH>(m_panelBgBrush.GetSafeHandle());
+                }
+            }
+        }
+        return CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+    }
+
+    afx_msg void OnDrawItem(int /*nIDCtl*/, LPDRAWITEMSTRUCT lpDrawItem)
+    {
+        DrawThemedDialogButton(lpDrawItem, m_themeMode);
+    }
+
+    DECLARE_MESSAGE_MAP()
 
 private:
     EmptyDlgTemplate m_template{};
@@ -154,11 +299,20 @@ private:
     mypaint::ui::ThemeMode m_themeMode = mypaint::ui::ThemeMode::Light;
     int m_quality = 90;
     CFont m_font;
+    CBrush m_panelBgBrush;
+    CBrush m_editBgBrush;
     CStatic m_label;
     mypaint::ui::controls::NotchSlider m_slider;
     CButton m_btnOk;
     CButton m_btnCancel;
 };
+
+BEGIN_MESSAGE_MAP(CJpegQualityDlg, CDialog)
+    ON_WM_DESTROY()
+    ON_WM_ERASEBKGND()
+    ON_WM_CTLCOLOR()
+    ON_WM_DRAWITEM()
+END_MESSAGE_MAP()
 
 // ===========================================================================
 // Compact Native Modal Resize Image / Canvas Dialog
@@ -180,6 +334,12 @@ public:
         InitModalIndirect(&m_template.tmpl, pParent);
     }
 
+    ~CResizeDocDlg() override
+    {
+        m_panelBgBrush.DeleteObject();
+        m_editBgBrush.DeleteObject();
+    }
+
     bool IsCanvasResize() const noexcept { return m_isCanvasMode; }
     int32_t NewWidth() const noexcept { return m_newW; }
     int32_t NewHeight() const noexcept { return m_newH; }
@@ -190,6 +350,13 @@ protected:
     {
         CDialog::OnInitDialog();
         SetWindowTextW(L"Resize Image / Canvas");
+
+        const auto& pal = mypaint::ui::Theme::GetPalette(m_themeMode);
+        m_panelBgBrush.DeleteObject();
+        m_panelBgBrush.CreateSolidBrush(mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+        m_editBgBrush.DeleteObject();
+        m_editBgBrush.CreateSolidBrush(mypaint::ui::Theme::ToColorRef(pal.elevatedSurface));
+        ApplyDwmThemeToWindow(m_hWnd, m_themeMode);
 
         const int w = mypaint::ui::LayoutMetrics::ScaleDip(330, m_dpi);
         const int h = mypaint::ui::LayoutMetrics::ScaleDip(245, m_dpi);
@@ -268,16 +435,70 @@ protected:
         const int btnW = mypaint::ui::LayoutMetrics::ScaleDip(78, m_dpi);
         const int btnH = mypaint::ui::LayoutMetrics::ScaleDip(26, m_dpi);
         const int btnY = h - mypaint::ui::LayoutMetrics::ScaleDip(70, m_dpi);
-        m_btnOk.Create(L"Apply", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+        m_btnOk.Create(L"Apply", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             CRect(pad + cw - btnW * 2 - mypaint::ui::LayoutMetrics::ScaleDip(8, m_dpi), btnY,
                   pad + cw - btnW - mypaint::ui::LayoutMetrics::ScaleDip(8, m_dpi), btnY + btnH),
             this, IDOK);
-        m_btnCancel.Create(L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+        m_btnCancel.Create(L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             CRect(pad + cw - btnW, btnY, pad + cw, btnY + btnH),
             this, IDCANCEL);
         m_btnOk.SetFont(&m_font);
         m_btnCancel.SetFont(&m_font);
+        SetDefID(IDOK);
         return TRUE;
+    }
+
+    afx_msg void OnDestroy()
+    {
+        m_panelBgBrush.DeleteObject();
+        m_editBgBrush.DeleteObject();
+        CDialog::OnDestroy();
+    }
+
+    afx_msg BOOL OnEraseBkgnd(CDC* pDC)
+    {
+        if (pDC)
+        {
+            CRect rc;
+            GetClientRect(&rc);
+            const auto& pal = mypaint::ui::Theme::GetPalette(m_themeMode);
+            pDC->FillSolidRect(&rc, mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+            return TRUE;
+        }
+        return CDialog::OnEraseBkgnd(pDC);
+    }
+
+    afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+    {
+        const auto& pal = mypaint::ui::Theme::GetPalette(m_themeMode);
+        if (pDC)
+        {
+            if (nCtlColor == CTLCOLOR_EDIT)
+            {
+                pDC->SetTextColor(mypaint::ui::Theme::ToColorRef(pal.textPrimary));
+                pDC->SetBkColor(mypaint::ui::Theme::ToColorRef(pal.elevatedSurface));
+                if (m_editBgBrush.GetSafeHandle())
+                {
+                    return static_cast<HBRUSH>(m_editBgBrush.GetSafeHandle());
+                }
+            }
+            else if (nCtlColor == CTLCOLOR_DLG || nCtlColor == CTLCOLOR_STATIC)
+            {
+                pDC->SetTextColor(mypaint::ui::Theme::ToColorRef(pal.textPrimary));
+                pDC->SetBkColor(mypaint::ui::Theme::ToColorRef(pal.panelSurface));
+                pDC->SetBkMode(TRANSPARENT);
+                if (m_panelBgBrush.GetSafeHandle())
+                {
+                    return static_cast<HBRUSH>(m_panelBgBrush.GetSafeHandle());
+                }
+            }
+        }
+        return CDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+    }
+
+    afx_msg void OnDrawItem(int /*nIDCtl*/, LPDRAWITEMSTRUCT lpDrawItem)
+    {
+        DrawThemedDialogButton(lpDrawItem, m_themeMode);
     }
 
     afx_msg void OnWidthChanged()
@@ -350,6 +571,8 @@ private:
     mypaint::core::ResizeInterpolation m_interp = mypaint::core::ResizeInterpolation::Bilinear;
 
     CFont m_font;
+    CBrush m_panelBgBrush;
+    CBrush m_editBgBrush;
     mypaint::ui::controls::SegmentedTabs m_modeTabs;
     CStatic m_lblWidth;
     CStatic m_lblHeight;
@@ -363,6 +586,10 @@ private:
 };
 
 BEGIN_MESSAGE_MAP(CResizeDocDlg, CDialog)
+    ON_WM_DESTROY()
+    ON_WM_ERASEBKGND()
+    ON_WM_CTLCOLOR()
+    ON_WM_DRAWITEM()
     ON_EN_CHANGE(9103, &CResizeDocDlg::OnWidthChanged)
     ON_EN_CHANGE(9105, &CResizeDocDlg::OnHeightChanged)
 END_MESSAGE_MAP()
@@ -373,6 +600,7 @@ BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_WM_CLOSE()
     ON_WM_DESTROY()
     ON_WM_SIZE()
+    ON_WM_GETMINMAXINFO()
     ON_WM_TIMER()
     ON_MESSAGE(WM_DPICHANGED, &CMyPaintDlg::OnDpiChanged)
     ON_WM_DROPFILES()
@@ -387,6 +615,7 @@ BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_COMMAND(ID_CMD_VIEW_RULER, &CMyPaintDlg::OnCmdViewRuler)
     ON_COMMAND(ID_CMD_VIEW_ZOOM_FIT, &CMyPaintDlg::OnCmdViewZoomFit)
     ON_COMMAND(ID_CMD_VIEW_ZOOM_100, &CMyPaintDlg::OnCmdViewZoom100)
+    ON_COMMAND(ID_CMD_EDIT_DESELECT, &CMyPaintDlg::OnCmdDeselect)
 END_MESSAGE_MAP()
 
 CMyPaintDlg::CMyPaintDlg(CWnd* pParent)
@@ -462,10 +691,18 @@ BOOL CMyPaintDlg::PreTranslateMessage(MSG* pMsg)
                     OnCmdDeleteSelection();
                     return TRUE;
                 }
-                if (vk == VK_ESCAPE && m_canvasView.ActiveTool() && m_canvasView.ActiveTool()->IsActive())
+                if (vk == VK_ESCAPE)
                 {
-                    m_canvasView.CancelActiveTool();
-                    return TRUE;
+                    if (m_canvasView.ActiveTool() && m_canvasView.ActiveTool()->IsActive())
+                    {
+                        m_canvasView.CancelActiveTool();
+                        return TRUE;
+                    }
+                    if (m_document.Selection().HasSelection())
+                    {
+                        OnCmdDeselect();
+                        return TRUE;
+                    }
                 }
                 if (vk == VK_RETURN && m_canvasView.ActiveTool() && m_canvasView.ActiveTool()->IsActive())
                 {
@@ -534,6 +771,11 @@ BOOL CMyPaintDlg::OnInitDialog()
     UpdateDwmTheme();
     SyncAllUiFromDocument();
 
+    if (!m_initialFilePath.empty())
+    {
+        OpenDocumentFromPath(m_initialFilePath);
+    }
+
     m_canvasView.SetFocus();
     return FALSE;
 }
@@ -552,6 +794,7 @@ void CMyPaintDlg::WireUiCallbacks()
         case RC::EditRedo:      OnCmdEditRedo(); break;
         case RC::SelectAll:     OnCmdSelectAll(); break;
         case RC::SelectInvert:  OnCmdSelectInvert(); break;
+        case RC::Deselect:      OnCmdDeselect(); break;
         case RC::DeleteSelection: OnCmdDeleteSelection(); break;
         case RC::CropToSelection: OnCmdCropToSelection(); break;
         case RC::Rotate90CCW:
@@ -571,6 +814,7 @@ void CMyPaintDlg::WireUiCallbacks()
         case RC::GrabCutExtract: OnCmdGrabCutExtract(); break;
         case RC::GrabCutToMask: OnCmdGrabCutToMask(); break;
         case RC::GrabCutCancelOrClear: OnCmdGrabCutCancelOrClear(); break;
+        default: break;
         }
     };
 
@@ -715,14 +959,23 @@ void CMyPaintDlg::WireUiCallbacks()
         UpdateWindowTitle();
     });
 
+    m_layerPanel.SetOnOpacityPreview([this]() {
+        m_canvasView.InvalidateFullDocumentCompositeOnly();
+    });
+
     m_statusBar.SetOnZoomChanged([this](float zoom) {
         m_canvasView.SetZoom(zoom);
     });
 
     m_canvasView.SetOnDocumentChanged([this]() {
-        m_layerPanel.RefreshFromDocument();
+        m_layerPanel.InvalidateActiveLayerThumb();
         m_ribbonBar.SetUndoRedoEnabled(m_history.CanUndo(), m_history.CanRedo());
         m_ribbonBar.SetHasSelection(m_document.Selection().HasSelection());
+        UpdateWindowTitle();
+    });
+
+    m_canvasView.SetOnStrokeStarted([this]() {
+        m_document.SetModified(true);
         UpdateWindowTitle();
     });
 
@@ -735,6 +988,8 @@ void CMyPaintDlg::WireUiCallbacks()
         const auto& sel = m_document.Selection();
         m_statusBar.SetSelectionRect(sel.Bounds(), sel.HasSelection());
         m_ribbonBar.SetHasSelection(sel.HasSelection());
+        m_ribbonBar.SetUndoRedoEnabled(m_history.CanUndo(), m_history.CanRedo());
+        UpdateWindowTitle();
     });
 
     m_canvasView.SetOnCursorMoved([this](std::optional<mypaint::core::PointI> pos) {
@@ -838,6 +1093,31 @@ void CMyPaintDlg::OnSize(UINT nType, int cx, int cy)
         return;
     }
     UpdateLayout();
+}
+
+void CMyPaintDlg::OnGetMinMaxInfo(MINMAXINFO* lpMMI)
+{
+    CDialog::OnGetMinMaxInfo(lpMMI);
+    if (!lpMMI)
+    {
+        return;
+    }
+    const UINT winDpi = (m_hWnd != nullptr) ? ::GetDpiForWindow(m_hWnd) : 0u;
+    const UINT dpi = (winDpi != 0u) ? winDpi : 96u;
+    const int minClientW = mypaint::ui::LayoutMetrics::ScaleDip(800, dpi);
+    const int minClientH = mypaint::ui::LayoutMetrics::ScaleDip(540, dpi);
+    RECT rc{ 0, 0, minClientW, minClientH };
+    const DWORD style = (m_hWnd != nullptr)
+        ? static_cast<DWORD>(GetStyle())
+        : (WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+    const DWORD exStyle = (m_hWnd != nullptr)
+        ? static_cast<DWORD>(GetExStyle())
+        : WS_EX_APPWINDOW;
+    if (::AdjustWindowRectExForDpi(&rc, style, FALSE, exStyle, dpi))
+    {
+        lpMMI->ptMinTrackSize.x = (std::max)(lpMMI->ptMinTrackSize.x, rc.right - rc.left);
+        lpMMI->ptMinTrackSize.y = (std::max)(lpMMI->ptMinTrackSize.y, rc.bottom - rc.top);
+    }
 }
 
 LRESULT CMyPaintDlg::OnDpiChanged(WPARAM wParam, LPARAM lParam)
@@ -998,7 +1278,7 @@ void CMyPaintDlg::OnCmdViewZoomFit()
 
 void CMyPaintDlg::OnCmdViewZoom100()
 {
-    m_canvasView.ResetZoomAndCenter();
+    m_canvasView.ZoomTo100();
     SyncAllUiFromDocument();
 }
 
@@ -1018,11 +1298,32 @@ void CMyPaintDlg::OnCmdSelectAll()
 void CMyPaintDlg::OnCmdSelectInvert()
 {
     m_canvasView.CommitActiveTool();
+    if (!m_document.Selection().HasSelection())
+    {
+        return;
+    }
     auto before = m_document.Selection();
     m_document.Selection().Invert();
     auto after = m_document.Selection();
     m_history.Push(std::make_unique<mypaint::core::SelectionChangeCommand>(
         std::move(before), std::move(after), L"Invert Selection"));
+    m_document.SetModified(true);
+    m_canvasView.RefreshSelectionOverlay();
+    SyncAllUiFromDocument();
+}
+
+void CMyPaintDlg::OnCmdDeselect()
+{
+    m_canvasView.CommitActiveTool();
+    if (!m_document.Selection().HasSelection())
+    {
+        return;
+    }
+    auto before = m_document.Selection();
+    m_document.Selection().Clear();
+    auto after = m_document.Selection();
+    m_history.Push(std::make_unique<mypaint::core::SelectionChangeCommand>(
+        std::move(before), std::move(after), L"Deselect"));
     m_document.SetModified(true);
     m_canvasView.RefreshSelectionOverlay();
     SyncAllUiFromDocument();
@@ -1398,21 +1699,7 @@ void CMyPaintDlg::UpdateLayout()
 
 void CMyPaintDlg::UpdateDwmTheme()
 {
-    if (!m_hWnd)
-    {
-        return;
-    }
-    const BOOL dark = (m_themeMode == mypaint::ui::ThemeMode::Dark) ? TRUE : FALSE;
-    const HRESULT hr = ::DwmSetWindowAttribute(
-        m_hWnd,
-        DWMWA_USE_IMMERSIVE_DARK_MODE,
-        &dark,
-        sizeof(dark));
-    if (FAILED(hr))
-    {
-        constexpr DWORD kLegacyImmersiveDarkMode = 19;
-        ::DwmSetWindowAttribute(m_hWnd, kLegacyImmersiveDarkMode, &dark, sizeof(dark));
-    }
+    ApplyDwmThemeToWindow(m_hWnd, m_themeMode);
 }
 
 void CMyPaintDlg::UpdateWindowTitle()
@@ -1535,6 +1822,10 @@ void CMyPaintDlg::StartGrabCut(bool refine)
 
     if (!canRefine)
     {
+        m_grabCutAlpha.clear();
+        std::fill(m_grabCutTrimap.begin(), m_grabCutTrimap.end(), mypaint::vision::TrimapLabel::GC_PR_BGD);
+        m_canvasView.InvalidateGrabCutOverlay();
+
         const mypaint::core::RectI fullRect{ 0, 0, w, h };
         if (const mypaint::core::Layer* active = m_document.ActiveLayer();
             active && active->buffer.IsValid() &&
@@ -1574,7 +1865,7 @@ void CMyPaintDlg::StartGrabCut(bool refine)
     }
 
     std::vector<mypaint::vision::TrimapLabel> trimapCopy;
-    if (HasGrabCutUserStrokes())
+    if (canRefine && HasGrabCutUserStrokes())
     {
         trimapCopy = m_grabCutTrimap;
     }
@@ -1634,6 +1925,7 @@ void CMyPaintDlg::OnCmdGrabCutToMask()
     {
         ResetGrabCutSession(false);
         m_canvasView.RefreshSelectionOverlay();
+        SelectActiveTool(mypaint::tools::ToolId::SelectRect);
         SyncAllUiFromDocument();
     }
 }

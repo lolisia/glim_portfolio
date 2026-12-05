@@ -39,7 +39,6 @@ public:
     void OnPointerDown(ToolContext& ctx, const PointerEvent& ev) override;
     void OnPointerMove(ToolContext& ctx, const PointerEvent& ev) override;
     void OnPointerUp(ToolContext& ctx, const PointerEvent& ev) override;
-    bool OnKeyDown(ToolContext& ctx, uint32_t vkCode, bool shift, bool ctrl, bool alt) override;
     void BuildOverlay(OverlayDrawList& out) const override;
     bool IsActive() const noexcept override { return false; }
 

@@ -38,6 +38,28 @@ inline ColorBGRA CompositeStraightPixel(ColorBGRA dst, ColorBGRA src, float opac
         return dst;
     }
     const float clampedOp = (opacity > 1.0f) ? 1.0f : opacity;
+    if (mode == BlendMode::Normal) {
+        if (src.a == 255 && clampedOp >= 1.0f) {
+            return src;
+        }
+        if (dst.a == 0) {
+            const uint8_t outA = (clampedOp >= 1.0f)
+                ? src.a
+                : ClampToByte(static_cast<float>(src.a) * clampedOp);
+            return (outA == 0) ? ColorBGRA{0, 0, 0, 0} : ColorBGRA{src.b, src.g, src.r, outA};
+        }
+        if (dst.a == 255) {
+            const float as = (static_cast<float>(src.a) * (1.0f / 255.0f)) * clampedOp;
+            const float invAs = 1.0f - as;
+            return ColorBGRA{
+                ClampToByte(static_cast<float>(src.b) * as + static_cast<float>(dst.b) * invAs),
+                ClampToByte(static_cast<float>(src.g) * as + static_cast<float>(dst.g) * invAs),
+                ClampToByte(static_cast<float>(src.r) * as + static_cast<float>(dst.r) * invAs),
+                255
+            };
+        }
+    }
+
     const float as = (static_cast<float>(src.a) / 255.0f) * clampedOp;
     const float ad = static_cast<float>(dst.a) / 255.0f;
     const float ao = as + ad * (1.0f - as);
@@ -195,23 +217,104 @@ void PixelBuffer::BlendOver(
 
     const int32_t srcStartX = srcRect.x + (dstRect.x - dstX);
     const int32_t srcStartY = srcRect.y + (dstRect.y - dstY);
+    const float clampedOp = (opacity > 1.0f) ? 1.0f : opacity;
 
-    for (int32_t dy = 0; dy < dstRect.h; ++dy) {
-        const uint8_t* sRow = src.RowPtr(srcStartY + dy) + static_cast<size_t>(srcStartX) * 4;
-        uint8_t* dRow = RowPtr(dstRect.y + dy) + static_cast<size_t>(dstRect.x) * 4;
-        for (int32_t dx = 0; dx < dstRect.w; ++dx) {
-            const uint8_t sa = sRow[3];
-            if (sa != 0) {
-                const ColorBGRA sp{sRow[0], sRow[1], sRow[2], sa};
-                const ColorBGRA dp{dRow[0], dRow[1], dRow[2], dRow[3]};
-                const ColorBGRA out = CompositeStraightPixel(dp, sp, opacity, mode);
-                dRow[0] = out.b;
-                dRow[1] = out.g;
-                dRow[2] = out.r;
-                dRow[3] = out.a;
+    if (mode == BlendMode::Normal) {
+        if (clampedOp >= 1.0f) {
+            for (int32_t dy = 0; dy < dstRect.h; ++dy) {
+                const uint8_t* sRow = src.RowPtr(srcStartY + dy) + static_cast<size_t>(srcStartX) * 4;
+                uint8_t* dRow = RowPtr(dstRect.y + dy) + static_cast<size_t>(dstRect.x) * 4;
+                for (int32_t dx = 0; dx < dstRect.w; ++dx) {
+                    const uint8_t sa = sRow[3];
+                    if (sa == 255) {
+                        dRow[0] = sRow[0];
+                        dRow[1] = sRow[1];
+                        dRow[2] = sRow[2];
+                        dRow[3] = 255;
+                    } else if (sa != 0) {
+                        const uint8_t da = dRow[3];
+                        if (da == 0) {
+                            dRow[0] = sRow[0];
+                            dRow[1] = sRow[1];
+                            dRow[2] = sRow[2];
+                            dRow[3] = sa;
+                        } else if (da == 255) {
+                            const float as = static_cast<float>(sa) * (1.0f / 255.0f);
+                            const float invAs = 1.0f - as;
+                            dRow[0] = ClampToByte(static_cast<float>(sRow[0]) * as + static_cast<float>(dRow[0]) * invAs);
+                            dRow[1] = ClampToByte(static_cast<float>(sRow[1]) * as + static_cast<float>(dRow[1]) * invAs);
+                            dRow[2] = ClampToByte(static_cast<float>(sRow[2]) * as + static_cast<float>(dRow[2]) * invAs);
+                        } else {
+                            const float as = static_cast<float>(sa) * (1.0f / 255.0f);
+                            const float ad = static_cast<float>(da) * (1.0f / 255.0f);
+                            const float dstFactor = ad * (1.0f - as);
+                            const float ao = as + dstFactor;
+                            const float invAo = 1.0f / ao;
+                            dRow[0] = ClampToByte((static_cast<float>(sRow[0]) * as + static_cast<float>(dRow[0]) * dstFactor) * invAo);
+                            dRow[1] = ClampToByte((static_cast<float>(sRow[1]) * as + static_cast<float>(dRow[1]) * dstFactor) * invAo);
+                            dRow[2] = ClampToByte((static_cast<float>(sRow[2]) * as + static_cast<float>(dRow[2]) * dstFactor) * invAo);
+                            dRow[3] = ClampToByte(ao * 255.0f);
+                        }
+                    }
+                    sRow += 4;
+                    dRow += 4;
+                }
             }
-            sRow += 4;
-            dRow += 4;
+        } else {
+            for (int32_t dy = 0; dy < dstRect.h; ++dy) {
+                const uint8_t* sRow = src.RowPtr(srcStartY + dy) + static_cast<size_t>(srcStartX) * 4;
+                uint8_t* dRow = RowPtr(dstRect.y + dy) + static_cast<size_t>(dstRect.x) * 4;
+                for (int32_t dx = 0; dx < dstRect.w; ++dx) {
+                    const uint8_t sa = sRow[3];
+                    if (sa != 0) {
+                        const uint8_t da = dRow[3];
+                        if (da == 0) {
+                            const uint8_t outA = ClampToByte(static_cast<float>(sa) * clampedOp);
+                            if (outA != 0) {
+                                dRow[0] = sRow[0];
+                                dRow[1] = sRow[1];
+                                dRow[2] = sRow[2];
+                                dRow[3] = outA;
+                            }
+                        } else if (da == 255) {
+                            const float as = static_cast<float>(sa) * (1.0f / 255.0f) * clampedOp;
+                            const float invAs = 1.0f - as;
+                            dRow[0] = ClampToByte(static_cast<float>(sRow[0]) * as + static_cast<float>(dRow[0]) * invAs);
+                            dRow[1] = ClampToByte(static_cast<float>(sRow[1]) * as + static_cast<float>(dRow[1]) * invAs);
+                            dRow[2] = ClampToByte(static_cast<float>(sRow[2]) * as + static_cast<float>(dRow[2]) * invAs);
+                        } else {
+                            const ColorBGRA sp{sRow[0], sRow[1], sRow[2], sa};
+                            const ColorBGRA dp{dRow[0], dRow[1], dRow[2], da};
+                            const ColorBGRA out = CompositeStraightPixel(dp, sp, clampedOp, BlendMode::Normal);
+                            dRow[0] = out.b;
+                            dRow[1] = out.g;
+                            dRow[2] = out.r;
+                            dRow[3] = out.a;
+                        }
+                    }
+                    sRow += 4;
+                    dRow += 4;
+                }
+            }
+        }
+    } else {
+        for (int32_t dy = 0; dy < dstRect.h; ++dy) {
+            const uint8_t* sRow = src.RowPtr(srcStartY + dy) + static_cast<size_t>(srcStartX) * 4;
+            uint8_t* dRow = RowPtr(dstRect.y + dy) + static_cast<size_t>(dstRect.x) * 4;
+            for (int32_t dx = 0; dx < dstRect.w; ++dx) {
+                const uint8_t sa = sRow[3];
+                if (sa != 0) {
+                    const ColorBGRA sp{sRow[0], sRow[1], sRow[2], sa};
+                    const ColorBGRA dp{dRow[0], dRow[1], dRow[2], dRow[3]};
+                    const ColorBGRA out = CompositeStraightPixel(dp, sp, clampedOp, mode);
+                    dRow[0] = out.b;
+                    dRow[1] = out.g;
+                    dRow[2] = out.r;
+                    dRow[3] = out.a;
+                }
+                sRow += 4;
+                dRow += 4;
+            }
         }
     }
 

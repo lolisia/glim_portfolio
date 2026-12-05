@@ -306,6 +306,59 @@ TEST_CASE(LayoutMetrics_SmallZeroAndNegativeWindowClamping) {
     }
 }
 
+TEST_CASE(LayoutMetrics_RibbonHeight96InvariantAndNarrowWidths) {
+    // R2 #2: Ribbon height invariant must remain 96 DIP across responsive narrow-window fixes
+    static_assert(LayoutMetrics::ribbonHeightDip == 96, "LayoutMetrics::ribbonHeightDip invariant must stay 96");
+    ASSERT_EQ(LayoutMetrics::ribbonHeightDip, 96);
+
+    struct NarrowCase {
+        int dipW;
+        int dipH;
+    };
+    const NarrowCase narrowCases[] = {
+        { 1024, 768 },
+        { 800,  600 },
+        { 640,  480 }
+    };
+    const UINT dpis[] = { 96u, 144u, 192u };
+
+    for (UINT dpi : dpis) {
+        const int expectedRibbonH = LayoutMetrics::ScaleDip(96, dpi);
+        const int expectedStatusH = LayoutMetrics::ScaleDip(LayoutMetrics::statusBarHeightDip, dpi);
+        const int expectedLayerW = LayoutMetrics::ScaleDip(LayoutMetrics::layerPanelWidthDip, dpi);
+
+        for (const auto& nc : narrowCases) {
+            const int pxW = LayoutMetrics::ScaleDip(nc.dipW, dpi);
+            const int pxH = LayoutMetrics::ScaleDip(nc.dipH, dpi);
+
+            for (bool showLayers : { true, false }) {
+                const WindowLayout layout = LayoutMetrics::Compute(pxW, pxH, dpi, showLayers);
+                VerifyPartition(layout, pxW, pxH, showLayers);
+
+                ASSERT_EQ(layout.ribbonRect.bottom - layout.ribbonRect.top, expectedRibbonH);
+                ASSERT_EQ(layout.ribbonRect.right - layout.ribbonRect.left, pxW);
+                ASSERT_EQ(layout.statusBarRect.bottom - layout.statusBarRect.top, expectedStatusH);
+                ASSERT_EQ(layout.statusBarRect.right - layout.statusBarRect.left, pxW);
+
+                const int canvasW = layout.canvasRect.right - layout.canvasRect.left;
+                const int canvasH = layout.canvasRect.bottom - layout.canvasRect.top;
+                ASSERT_EQ(canvasW, showLayers ? (pxW - expectedLayerW) : pxW);
+                ASSERT_EQ(canvasH, pxH - expectedRibbonH - expectedStatusH);
+                ASSERT_TRUE(canvasW > 0 && canvasH > 0);
+            }
+        }
+    }
+
+    // Verify compact slider track math remains well-behaved even at narrow track spans (< 110 DIP)
+    const float compactTrackStart = 32.0f;
+    const float compactTrackEnd = 68.0f; // 36px usable track inside < 110 DIP slider
+    for (float norm : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f }) {
+        const float pos = NormalizedToTrackPos(norm, compactTrackStart, compactTrackEnd);
+        ASSERT_TRUE(pos >= compactTrackStart && pos <= compactTrackEnd);
+        ASSERT_NEAR(TrackPosToNormalized(pos, compactTrackStart, compactTrackEnd), norm, 1e-5);
+    }
+}
+
 // ============================================================================
 // ControlMath Tests
 // ============================================================================

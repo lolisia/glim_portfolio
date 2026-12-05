@@ -130,6 +130,7 @@ void SelectTool::OnPointerMove(ToolContext& ctx, const PointerEvent& ev) {
         const core::RectI nextRect{left, top, right - left, bottom - top};
         if (nextRect.w != m_floatingRect.w || nextRect.h != m_floatingRect.h) {
             m_floatingBuffer = m_floatingOrigPixels.Resize(nextRect.w, nextRect.h, m_interpolation);
+            ++m_floatingVersion;
         }
         m_floatingRect = nextRect;
     }
@@ -213,12 +214,13 @@ void SelectTool::Commit(ToolContext& ctx) {
 
         ctx.doc->Composite(dirty);
         ctx.doc->SetModified(true);
+        ResetFloatingState();
         if (ctx.onDocumentModified) {
             ctx.onDocumentModified(dirty);
         }
+    } else {
+        ResetFloatingState();
     }
-
-    ResetFloatingState();
 }
 
 void SelectTool::Cancel(ToolContext& ctx) {
@@ -229,19 +231,23 @@ void SelectTool::Cancel(ToolContext& ctx) {
     }
 
     if (m_hasFloating) {
+        core::RectI dirty{};
+        bool notified = false;
         if (ctx.doc && m_liftBeforeSlice.IsValid()) {
             const int layerIdx = ctx.doc->FindLayerIndexById(m_liftLayerId);
             core::Layer* layer = (layerIdx >= 0) ? ctx.doc->GetLayer(static_cast<size_t>(layerIdx)) : nullptr;
             if (layer && layer->buffer.IsValid()) {
                 layer->buffer.PasteRegion(m_liftBeforeSlice, m_liftBeforeRect.x, m_liftBeforeRect.y);
                 layer->buffer.ClearDirty();
-                ctx.doc->Composite(m_liftBeforeRect);
-                if (ctx.onDocumentModified) {
-                    ctx.onDocumentModified(m_liftBeforeRect);
-                }
+                dirty = m_liftBeforeRect;
+                ctx.doc->Composite(dirty);
+                notified = true;
             }
         }
         ResetFloatingState();
+        if (notified && ctx.onDocumentModified) {
+            ctx.onDocumentModified(dirty);
+        }
     }
 }
 
@@ -315,24 +321,28 @@ bool SelectTool::DeleteSelection(ToolContext& ctx) {
     if (m_hasFloating) {
         const int layerIdx = ctx.doc->FindLayerIndexById(m_liftLayerId);
         core::Layer* layer = (layerIdx >= 0) ? ctx.doc->GetLayer(static_cast<size_t>(layerIdx)) : nullptr;
+        core::RectI dirty{};
+        bool notified = false;
         if (layer && !layer->locked && layer->buffer.IsValid() && !m_liftBeforeRect.IsEmpty()) {
-            core::PixelBuffer afterSlice = layer->buffer.CopyRegion(m_liftBeforeRect);
+            dirty = m_liftBeforeRect;
+            core::PixelBuffer afterSlice = layer->buffer.CopyRegion(dirty);
             layer->buffer.ClearDirty();
             if (ctx.history) {
                 ctx.history->Push(std::make_unique<core::PixelTileDeltaCommand>(
                     layer->id,
-                    m_liftBeforeRect,
+                    dirty,
                     m_liftBeforeSlice,
                     std::move(afterSlice),
                     L"Delete Selection"));
             }
-            ctx.doc->Composite(m_liftBeforeRect);
+            ctx.doc->Composite(dirty);
             ctx.doc->SetModified(true);
-            if (ctx.onDocumentModified) {
-                ctx.onDocumentModified(m_liftBeforeRect);
-            }
+            notified = true;
         }
         ResetFloatingState();
+        if (notified && ctx.onDocumentModified) {
+            ctx.onDocumentModified(dirty);
+        }
         return true;
     }
 
@@ -504,6 +514,7 @@ void SelectTool::BeginLiftSelection(ToolContext& ctx, const PointerEvent& ev) {
     m_floatingBuffer = m_floatingOrigPixels;
     m_floatingRect = bounds;
     m_hasFloating = true;
+    ++m_floatingVersion;
 
     m_dragMode = DragMode::Transform;
     m_activeHandle = Handle::Move;

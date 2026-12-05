@@ -10,6 +10,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -36,6 +37,11 @@ public:
     {
         m_onLayersChanged = std::move(cb);
     }
+    void SetOnOpacityPreview(std::function<void()> cb)
+    {
+        m_onOpacityPreview = std::move(cb);
+    }
+    void InvalidateActiveLayerThumb();
 
 protected:
     afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
@@ -130,6 +136,9 @@ private:
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> m_brush;
 
     std::function<void(bool fullCanvasInvalidation)> m_onLayersChanged;
+    std::function<void()> m_onOpacityPreview;
+    std::chrono::steady_clock::time_point m_lastOpacityPresentTime{};
+    bool m_hasLastOpacityPresentTime = false;
 };
 
 } // namespace mypaint::ui

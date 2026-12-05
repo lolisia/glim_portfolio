@@ -18,6 +18,8 @@ class CMyPaintDlg : public CDialog
 public:
     explicit CMyPaintDlg(CWnd* pParent = nullptr);
 
+    void SetInitialFilePath(const std::wstring& path) { m_initialFilePath = path; }
+
 #ifdef AFX_DESIGN_TIME
     enum { IDD = IDD_MYPAINT_DIALOG };
 #endif
@@ -33,6 +35,7 @@ protected:
     afx_msg void OnClose();
     afx_msg void OnDestroy();
     afx_msg void OnSize(UINT nType, int cx, int cy);
+    afx_msg void OnGetMinMaxInfo(MINMAXINFO* lpMMI);
     afx_msg void OnTimer(UINT_PTR nIDEvent);
     afx_msg LRESULT OnDpiChanged(WPARAM wParam, LPARAM lParam);
     afx_msg void OnDropFiles(HDROP hDropInfo);
@@ -48,6 +51,7 @@ protected:
     afx_msg void OnCmdViewRuler();
     afx_msg void OnCmdViewZoomFit();
     afx_msg void OnCmdViewZoom100();
+    afx_msg void OnCmdDeselect();
 
     DECLARE_MESSAGE_MAP()
 
@@ -109,6 +113,7 @@ private:
     mypaint::ui::CanvasView m_canvasView;
 
     mypaint::ui::ThemeMode m_themeMode = mypaint::ui::ThemeMode::Light;
+    std::wstring m_initialFilePath;
     std::wstring m_currentFilePath;
     int m_lastJpegQuality = 90;
 };

@@ -123,6 +123,7 @@ struct ToolContext {
     core::ColorBGRA primaryColor{0, 0, 0, 255};
     core::ColorBGRA secondaryColor{255, 255, 255, 255};
     ITextRasterizer* textRasterizer = nullptr;
+    bool deferComposite = false;
     std::function<void(core::ColorBGRA color, bool isPrimary)> onColorPicked;
     std::function<void(float zoomFactor, core::PointF focusDocPt)> onZoomRequested;
     std::function<void()> onSelectionChanged;

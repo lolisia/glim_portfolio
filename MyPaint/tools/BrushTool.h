@@ -27,7 +27,7 @@ public:
     ToolId Mode() const noexcept { return m_mode; }
 
     void SetSize(int32_t size) noexcept;
-    int32_t Size() const noexcept { return m_size; }
+    int32_t Size() const noexcept;
 
     void SetOpacity(float opacity) noexcept;
     float Opacity() const noexcept { return m_opacity; }
@@ -50,15 +50,15 @@ private:
     void StampPixel(core::PixelBuffer& buf, const core::SelectionMask& sel, bool hasSel, int32_t px, int32_t py, float dabCov);
 
     void EnsureTileCaptured(const core::PixelBuffer& buf, int32_t tx, int32_t ty);
-    core::ColorBGRA ReadBeforePixel(int32_t x, int32_t y) const noexcept;
-    float ReadStrokeCoverage(int32_t x, int32_t y) const noexcept;
-    void WriteStrokeCoverage(int32_t x, int32_t y, float cov);
+    void ResolveTile(const core::PixelBuffer& buf, int32_t tx, int32_t ty);
 
     float NextRand01() noexcept;
     void ResetStrokeState() noexcept;
 
     ToolId m_mode = ToolId::Brush;
-    int32_t m_size = 12;
+    int32_t m_brushSize = 12;
+    int32_t m_pencilSize = 2;
+    int32_t m_eraserSize = 16;
     float m_opacity = 1.0f;
     BrushStyle m_style = BrushStyle::Round;
     bool m_antiAlias = false;
@@ -74,6 +74,10 @@ private:
 
     std::unordered_map<uint64_t, core::PixelBuffer> m_beforeTiles;
     std::unordered_map<uint64_t, std::vector<float>> m_strokeCovTiles;
+    bool m_hasCachedTile = false;
+    uint64_t m_cachedTileKey = 0;
+    core::PixelBuffer* m_cachedBeforeTile = nullptr;
+    std::vector<float>* m_cachedCovTile = nullptr;
 };
 
 } // namespace mypaint::tools

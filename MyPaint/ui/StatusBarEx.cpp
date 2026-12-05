@@ -43,6 +43,10 @@ BOOL StatusBarEx::CreateBar(CWnd* pParent, const RECT& rect, UINT nID)
 
 void StatusBarEx::SetCursorDocPos(std::optional<core::PointI> pos)
 {
+    if (m_cursorPos == pos)
+    {
+        return;
+    }
     m_cursorPos = pos;
     if (GetSafeHwnd())
     {
@@ -52,6 +56,10 @@ void StatusBarEx::SetCursorDocPos(std::optional<core::PointI> pos)
 
 void StatusBarEx::SetSelectionRect(core::RectI bounds, bool hasSelection)
 {
+    if (m_hasSelection == hasSelection && m_selBounds == bounds)
+    {
+        return;
+    }
     m_selBounds = bounds;
     m_hasSelection = hasSelection;
     if (GetSafeHwnd())
@@ -62,6 +70,10 @@ void StatusBarEx::SetSelectionRect(core::RectI bounds, bool hasSelection)
 
 void StatusBarEx::SetCanvasSize(int32_t w, int32_t h)
 {
+    if (m_canvasW == w && m_canvasH == h)
+    {
+        return;
+    }
     m_canvasW = w;
     m_canvasH = h;
     if (GetSafeHwnd())
@@ -72,7 +84,12 @@ void StatusBarEx::SetCanvasSize(int32_t w, int32_t h)
 
 void StatusBarEx::SetZoom(float zoom)
 {
-    m_zoom = (std::max)(0.125f, (std::min)(8.0f, zoom));
+    const float clamped = (std::max)(0.125f, (std::min)(8.0f, zoom));
+    if (std::fabs(m_zoom - clamped) < 1e-5f)
+    {
+        return;
+    }
+    m_zoom = clamped;
     if (m_zoomSlider.GetSafeHwnd())
     {
         m_zoomSlider.SetValue(m_zoom * 100.0f, false);
@@ -208,7 +225,7 @@ void StatusBarEx::LayoutChildren(int clientW, int clientH)
     {
         return;
     }
-    const int sliderW = LayoutMetrics::ScaleDip(210, m_dpi);
+    const int sliderW = (std::min)(LayoutMetrics::ScaleDip(210, m_dpi), (std::max)(LayoutMetrics::ScaleDip(130, m_dpi), clientW / 3));
     const int padRight = LayoutMetrics::ScaleDip(8, m_dpi);
     const int top = LayoutMetrics::ScaleDip(2, m_dpi);
     const int h = (std::max)(12, clientH - top - LayoutMetrics::ScaleDip(1, m_dpi));
@@ -281,7 +298,7 @@ bool StatusBarEx::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {
@@ -354,20 +371,45 @@ void StatusBarEx::Render(int clientW, int clientH)
         wchar_t canvasStr[64]{};
         std::swprintf(canvasStr, 64, L"Canvas: %d x %d px", m_canvasW, m_canvasH);
 
+        const int sliderW = (std::min)(LayoutMetrics::ScaleDip(210, m_dpi), (std::max)(LayoutMetrics::ScaleDip(130, m_dpi), clientW / 3));
+        const int padRight = LayoutMetrics::ScaleDip(8, m_dpi);
+        const float sliderLeft = static_cast<float>((std::max)(0, clientW - padRight - sliderW));
         const float padX = 12.0f * scale;
-        const float col1W = 140.0f * scale;
-        const float col2W = 140.0f * scale;
-        const float col3W = 190.0f * scale;
+        const float maxTextRight = (std::max)(padX, sliderLeft - 8.0f * scale);
+
+        float col1W = 140.0f * scale;
+        float col2W = 140.0f * scale;
+        float col3W = 190.0f * scale;
+        const float colGap = 4.0f * scale;
         const float divPad = 6.0f * scale;
+        const float avail = (std::max)(0.0f, maxTextRight - padX);
+        const float totalCols = col1W + col2W + col3W;
+        if (totalCols + colGap * 2.0f > avail)
+        {
+            const float targetCols = (std::max)(0.0f, avail - colGap * 2.0f);
+            const float ratio = (totalCols > 0.0f) ? (targetCols / totalCols) : 0.0f;
+            col1W *= ratio;
+            col2W *= ratio;
+            col3W *= ratio;
+        }
+
+        m_renderTarget->PushAxisAlignedClip(
+            D2D1::RectF(padX, 0.0f, maxTextRight, h),
+            D2D1_ANTIALIAS_MODE_ALIASED);
 
         auto drawCell = [&](const wchar_t* text, float x0, float cellW, bool drawDivider) {
+            if (cellW <= divPad + 2.0f)
+            {
+                return;
+            }
             m_brush->SetColor(Theme::ToD2DColorF(pal.textPrimary));
             m_renderTarget->DrawText(
                 text,
                 static_cast<UINT32>(wcslen(text)),
                 m_textFormat.Get(),
                 D2D1::RectF(x0, 1.0f, x0 + cellW - divPad, h),
-                m_brush.Get());
+                m_brush.Get(),
+                D2D1_DRAW_TEXT_OPTIONS_CLIP);
             if (drawDivider)
             {
                 const float dx = std::floor(x0 + cellW - divPad * 0.5f) + 0.5f;
@@ -378,10 +420,12 @@ void StatusBarEx::Render(int clientW, int clientH)
 
         float x = padX;
         drawCell(cursorStr, x, col1W, true);
-        x += col1W + 4.0f * scale;
+        x += col1W + colGap;
         drawCell(selStr, x, col2W, true);
-        x += col2W + 4.0f * scale;
+        x += col2W + colGap;
         drawCell(canvasStr, x, col3W, false);
+
+        m_renderTarget->PopAxisAlignedClip();
     }
 
     const HRESULT hr = m_renderTarget->EndDraw();

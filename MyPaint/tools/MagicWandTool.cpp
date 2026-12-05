@@ -13,8 +13,6 @@ namespace mypaint::tools {
 
 namespace {
 
-constexpr uint32_t kVkKeyI = 0x49;
-
 inline int ClampTolerance(int tolerance) noexcept {
     return (std::max)(0, (std::min)(255, tolerance));
 }
@@ -254,37 +252,6 @@ void MagicWandTool::OnPointerMove(ToolContext& ctx, const PointerEvent& ev) {
 void MagicWandTool::OnPointerUp(ToolContext& ctx, const PointerEvent& ev) {
     (void)ctx;
     (void)ev;
-}
-
-bool MagicWandTool::OnKeyDown(ToolContext& ctx, uint32_t vkCode, bool shift, bool ctrl, bool alt) {
-    if (!ctx.doc) {
-        return false;
-    }
-    if (vkCode == kVkKeyI && ctrl && shift && !alt) {
-        core::SelectionMask& sel = ctx.doc->Selection();
-        if (sel.Width() <= 0 || sel.Height() <= 0) {
-            return false;
-        }
-        core::SelectionMask beforeSel = sel;
-        sel.Invert();
-        core::SelectionMask afterSel = sel;
-        const bool changed = (beforeSel.HasSelection() != afterSel.HasSelection()) ||
-                             (beforeSel.Data() != afterSel.Data());
-        if (changed) {
-            if (ctx.history) {
-                ctx.history->Push(std::make_unique<core::SelectionChangeCommand>(
-                    std::move(beforeSel),
-                    std::move(afterSel),
-                    L"Invert Selection"));
-            }
-            ctx.doc->SetModified(true);
-            if (ctx.onSelectionChanged) {
-                ctx.onSelectionChanged();
-            }
-        }
-        return true;
-    }
-    return false;
 }
 
 void MagicWandTool::BuildOverlay(OverlayDrawList& out) const {

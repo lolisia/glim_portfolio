@@ -532,8 +532,16 @@ TEST_CASE(Integration_MagicWandSelectionOpsAndUndoRedo) {
     ASSERT_EQ(CountSelectedPixels(doc.Selection()), size_t{1925});
     ASSERT_EQ(doc.Selection().GetAlpha(95, 30), uint8_t{0});
 
-    // Ctrl+Shift+I Invert -> selects everything except subject (120*80 - 1925 = 7675 px)
-    ASSERT_TRUE(wand.OnKeyDown(ctx, kVkI, true, true, false));
+    // R2 #13: MagicWandTool::OnKeyDown duplicate removed; invert non-empty selection via SelectionMask::Invert() + SelectionChangeCommand -> 120*80 - 1925 = 7675 px
+    ASSERT_FALSE(wand.OnKeyDown(ctx, kVkI, true, true, false));
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    {
+        SelectionMask before = doc.Selection();
+        doc.Selection().Invert();
+        SelectionMask after = doc.Selection();
+        history.Push(std::make_unique<SelectionChangeCommand>(
+            std::move(before), std::move(after), L"Invert Selection"));
+    }
     ASSERT_EQ(CountSelectedPixels(doc.Selection()), size_t{7675});
     ASSERT_EQ(doc.Selection().GetAlpha(5, 5), uint8_t{255});
     ASSERT_EQ(doc.Selection().GetAlpha(45, 35), uint8_t{255});
@@ -944,6 +952,109 @@ TEST_CASE(Integration_ThemeHighDpiLayoutAndControlMath) {
     ASSERT_EQ(gRt, g);
     ASSERT_EQ(bRt, b);
     ASSERT_FALSE(TryParseHex(L"#ZZZZZZ", r, g, b));
+}
+
+// ============================================================================
+// 7. R2 #7 Deselect & R2 #13 Empty-Selection Invert Guard Integration
+// ============================================================================
+
+TEST_CASE(Integration_DeselectAndEmptyInvertPolicy) {
+    PixelBuffer scene;
+    std::vector<uint8_t> gtFg;
+    MakeSyntheticRectScene(160, 120, RectI{40, 25, 80, 70}, scene, gtFg);
+
+    Document doc;
+    ASSERT_TRUE(doc.NewDocument(160, 120, ColorBGRA{0, 0, 0, 0}));
+    doc.ActiveLayer()->buffer = scene;
+    doc.Composite();
+
+    HistoryManager history;
+    ToolContext ctx;
+    ctx.doc = &doc;
+    ctx.history = &history;
+
+    auto guardedInvert = [&]() -> bool {
+        if (!doc.Selection().HasSelection()) {
+            return false;
+        }
+        SelectionMask before = doc.Selection();
+        doc.Selection().Invert();
+        SelectionMask after = doc.Selection();
+        history.Push(std::make_unique<SelectionChangeCommand>(
+            std::move(before), std::move(after), L"Invert Selection"));
+        return true;
+    };
+
+    auto deselect = [&]() -> bool {
+        if (!doc.Selection().HasSelection()) {
+            return false;
+        }
+        SelectionMask before = doc.Selection();
+        doc.Selection().Clear();
+        SelectionMask after = doc.Selection();
+        history.Push(std::make_unique<SelectionChangeCommand>(
+            std::move(before), std::move(after), L"Deselect"));
+        return true;
+    };
+
+    // 1. R2 #13: Empty selection invert guard is a no-op
+    ASSERT_FALSE(doc.Selection().HasSelection());
+    ASSERT_FALSE(guardedInvert());
+    ASSERT_FALSE(doc.Selection().HasSelection());
+    ASSERT_EQ(history.UndoCount(), size_t{0});
+
+    // 2. Magic Wand selection -> Deselect -> Undo -> Redo
+    MagicWandTool wand;
+    wand.SetTolerance(16);
+    wand.OnPointerDown(ctx, PointerEvent{{80.0f, 60.0f}, 0});
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    const size_t wandCount = CountSelectedPixels(doc.Selection());
+    ASSERT_TRUE(wandCount > 100);
+
+    ASSERT_TRUE(deselect());
+    ASSERT_FALSE(doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(doc.Selection()), size_t{0});
+    ASSERT_TRUE(doc.Selection().ExtractBoundarySegments().empty());
+
+    ASSERT_TRUE(history.Undo(doc));
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(doc.Selection()), wandCount);
+
+    ASSERT_TRUE(history.Redo(doc));
+    ASSERT_FALSE(doc.Selection().HasSelection());
+
+    // 3. GrabCut ConvertToSelectionMask -> Guarded Invert -> Deselect -> Undo restores GrabCut selection
+    GrabCutParams params;
+    params.mode = GrabCutInitMode::AutoMarginRect;
+    params.iterations = 4;
+    params.featherRadius = 0.0f;
+    params.useJointBilateralRefine = false;
+
+    GrabCutSessionState gcState;
+    GrabCutEngine engine;
+    const GrabCutResult gcRes = engine.Run(doc.ActiveLayer()->buffer, params, gcState);
+    ASSERT_TRUE(gcRes.success);
+    ASSERT_TRUE(RemoveBgWorker::ConvertToSelectionMask(doc, history, gcRes.alphaMask));
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    const size_t gcSelCount = CountSelectedPixels(doc.Selection());
+    ASSERT_TRUE(gcSelCount > 1000);
+
+    ASSERT_TRUE(guardedInvert());
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(doc.Selection()), static_cast<size_t>(160 * 120) - gcSelCount);
+
+    ASSERT_TRUE(deselect());
+    ASSERT_FALSE(doc.Selection().HasSelection());
+    ASSERT_TRUE(doc.Selection().ExtractBoundarySegments().empty());
+
+    // Undo Deselect -> back to inverted selection; Undo Invert -> back to GrabCut selection
+    ASSERT_TRUE(history.Undo(doc));
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(doc.Selection()), static_cast<size_t>(160 * 120) - gcSelCount);
+
+    ASSERT_TRUE(history.Undo(doc));
+    ASSERT_TRUE(doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(doc.Selection()), gcSelCount);
 }
 
 int main() {

@@ -339,7 +339,7 @@ bool SegmentedTabs::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {

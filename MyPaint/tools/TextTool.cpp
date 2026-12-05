@@ -29,7 +29,8 @@ core::RectI TextTool::MakeDefaultBox(const ToolContext& ctx, core::PointF pos) c
     const int32_t x = static_cast<int32_t>(std::floor(pos.x));
     const int32_t y = static_cast<int32_t>(std::floor(pos.y));
     int32_t w = 220;
-    int32_t h = (std::max)(48, static_cast<int32_t>(std::ceil(m_fontSizePt * 2.0f)));
+    const int32_t scaledLineH = static_cast<int32_t>(std::ceil(m_fontSizePt * (96.0f / 72.0f) * 1.5f));
+    int32_t h = (std::max)(48, scaledLineH);
     if (ctx.doc) {
         if (ctx.doc->Width() > x + 32) {
             w = (std::min)(w, ctx.doc->Width() - x);

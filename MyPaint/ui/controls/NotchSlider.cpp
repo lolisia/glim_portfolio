@@ -4,14 +4,46 @@
 #include "../LayoutMetrics.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #endif
 
 namespace mypaint::ui::controls {
+
+namespace {
+
+std::unordered_map<HWND, std::chrono::steady_clock::time_point>& GetSliderLastPresentMap()
+{
+    static std::unordered_map<HWND, std::chrono::steady_clock::time_point> map;
+    return map;
+}
+
+void FramePaceSliderUpdateWindow(HWND hWnd)
+{
+    if (!hWnd || !::IsWindow(hWnd))
+    {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    auto& map = GetSliderLastPresentMap();
+    auto it = map.find(hWnd);
+    const bool elapsed = (it == map.end()) ||
+        (std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count() >= 8);
+    MSG peekMsg{};
+    const bool queueEmpty = (::PeekMessageW(&peekMsg, hWnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) == FALSE);
+    if (elapsed || queueEmpty)
+    {
+        map[hWnd] = now;
+        ::UpdateWindow(hWnd);
+    }
+}
+
+} // namespace
 
 BEGIN_MESSAGE_MAP(NotchSlider, CWnd)
     ON_WM_CREATE()
@@ -141,6 +173,10 @@ int NotchSlider::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 void NotchSlider::OnDestroy()
 {
+    if (m_hWnd)
+    {
+        GetSliderLastPresentMap().erase(m_hWnd);
+    }
     DiscardDeviceResources();
     m_labelFormat.Reset();
     m_valueFormat.Reset();
@@ -271,8 +307,11 @@ void NotchSlider::OnCaptureChanged(CWnd* pWnd)
 void NotchSlider::ComputeTrackBounds(int clientW, float& outLeft, float& outRight) const noexcept
 {
     const float scale = static_cast<float>(m_dpi) / 96.0f;
-    const float labelW = m_label.empty() ? (8.0f * scale) : (48.0f * scale);
-    const float readoutW = 42.0f * scale;
+    const bool compact = static_cast<float>(clientW) < (110.0f * scale);
+    const float labelW = compact
+        ? (m_label.empty() ? (4.0f * scale) : (28.0f * scale))
+        : (m_label.empty() ? (8.0f * scale) : (48.0f * scale));
+    const float readoutW = compact ? (32.0f * scale) : (42.0f * scale);
     outLeft = labelW;
     outRight = (std::max)(outLeft + 16.0f * scale, static_cast<float>(clientW) - readoutW);
 }
@@ -285,6 +324,7 @@ void NotchSlider::UpdateFromClientX(int clientX, bool isFinalRelease)
     float right = 0.0f;
     ComputeTrackBounds(rc.Width(), left, right);
 
+    const float prevValue = m_value;
     const float norm = TrackPosToNormalized(static_cast<float>(clientX), left, right);
     const float rawVal = NormalizedToValue(norm, m_minVal, m_maxVal, m_curveExponent);
     const bool shiftHeld = (::GetKeyState(VK_SHIFT) & 0x8000) != 0;
@@ -292,9 +332,21 @@ void NotchSlider::UpdateFromClientX(int clientX, bool isFinalRelease)
     m_value = NotchSnapValue(rawVal, m_minVal, m_maxVal, m_notches, effSnap);
 
     Invalidate(FALSE);
+    if (!isFinalRelease && std::fabs(m_value - prevValue) <= 1e-5f)
+    {
+        if (m_dragging)
+        {
+            FramePaceSliderUpdateWindow(m_hWnd);
+        }
+        return;
+    }
     if (m_onChanged)
     {
         m_onChanged(m_value, isFinalRelease);
+    }
+    if (m_dragging && !isFinalRelease)
+    {
+        FramePaceSliderUpdateWindow(m_hWnd);
     }
 }
 
@@ -393,7 +445,7 @@ bool NotchSlider::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {
@@ -454,7 +506,8 @@ void NotchSlider::Render(int clientW, int clientH)
             static_cast<UINT32>(m_label.size()),
             m_labelFormat.Get(),
             D2D1::RectF(2.0f * scale, 0.0f, (std::max)(4.0f * scale, trackLeft - 4.0f * scale), h),
-            m_brush.Get());
+            m_brush.Get(),
+            D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
     // Track background

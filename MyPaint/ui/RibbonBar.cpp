@@ -410,6 +410,7 @@ void RibbonBar::SyncFillOptions(int32_t tolerance)
 
 void RibbonBar::SyncShapeOptions(tools::ShapeKind kind, bool hasStroke, bool hasFill, int32_t strokeWidth, bool aa)
 {
+    const bool kindChanged = (m_shapeKind != kind);
     m_shapeKind = kind;
     m_shapeHasStroke = hasStroke;
     m_shapeHasFill = hasFill;
@@ -424,6 +425,12 @@ void RibbonBar::SyncShapeOptions(tools::ShapeKind kind, bool hasStroke, bool has
     m_suppressControlCallbacks = false;
     if (GetSafeHwnd())
     {
+        if (kindChanged)
+        {
+            CRect rc;
+            GetClientRect(&rc);
+            RebuildLayout(rc.Width(), rc.Height());
+        }
         Invalidate(FALSE);
     }
 }
@@ -594,9 +601,16 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
         if (m_suppressControlCallbacks) return;
         m_brushStyle = static_cast<tools::BrushStyle>(idx);
         UpdateContextControlVisibility();
+        if (GetSafeHwnd())
+        {
+            CRect rc;
+            GetClientRect(&rc);
+            RebuildLayout(rc.Width(), rc.Height());
+            Invalidate(FALSE);
+        }
         if (onBrushOptionsChanged)
         {
-            onBrushOptionsChanged(m_brushStyle, m_brushSize, m_brushOpacity, m_calligraphyAngle, m_pencilAA);
+            onBrushOptionsChanged(m_brushStyle, ActiveBrushToolSize(), m_brushOpacity, m_calligraphyAngle, m_pencilAA);
         }
     });
 
@@ -637,10 +651,9 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
     m_opacitySlider.SetOnChanged([this](float v, bool /*isFinalRelease*/) {
         if (m_suppressControlCallbacks) return;
         m_brushOpacity = (std::max)(0.01f, (std::min)(1.0f, v / 100.0f));
-        const int32_t sz = (m_activeTool == tools::ToolId::Eraser) ? m_eraserSize : m_brushSize;
         if (onBrushOptionsChanged)
         {
-            onBrushOptionsChanged(m_brushStyle, sz, m_brushOpacity, m_calligraphyAngle, m_pencilAA);
+            onBrushOptionsChanged(m_brushStyle, ActiveBrushToolSize(), m_brushOpacity, m_calligraphyAngle, m_pencilAA);
         }
     });
 
@@ -653,7 +666,7 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
         m_calligraphyAngle = deg;
         if (onBrushOptionsChanged)
         {
-            onBrushOptionsChanged(m_brushStyle, m_brushSize, m_brushOpacity, m_calligraphyAngle, m_pencilAA);
+            onBrushOptionsChanged(m_brushStyle, ActiveBrushToolSize(), m_brushOpacity, m_calligraphyAngle, m_pencilAA);
         }
     });
 
@@ -666,7 +679,7 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
         m_pencilAA = aa;
         if (onBrushOptionsChanged)
         {
-            onBrushOptionsChanged(m_brushStyle, m_pencilSize, m_brushOpacity, m_calligraphyAngle, m_pencilAA);
+            onBrushOptionsChanged(m_brushStyle, ActiveBrushToolSize(), m_brushOpacity, m_calligraphyAngle, m_pencilAA);
         }
     });
 
@@ -1108,20 +1121,86 @@ void RibbonBar::UpdateFontComboFont()
     m_textFontCombo.SetFont(&m_comboFont);
 }
 
+int32_t RibbonBar::ActiveBrushToolSize() const noexcept
+{
+    if (m_activeTool == tools::ToolId::Pencil)
+    {
+        return m_pencilSize;
+    }
+    if (m_activeTool == tools::ToolId::Eraser)
+    {
+        return m_eraserSize;
+    }
+    return m_brushSize;
+}
+
 void RibbonBar::RebuildLayout(int clientW, int clientH)
 {
     (void)clientH;
     const float scale = static_cast<float>(m_dpi) / 96.0f;
+    const float fW = static_cast<float>((std::max)(1, clientW));
 
     m_buttons.clear();
     m_row1DividersX.clear();
 
+    const bool tier1Compact = fW < (1110.0f * scale);
+    const bool tier2Compact = fW < (950.0f * scale);
+    const bool showRecent = !tier1Compact;
+    const bool showPalette = !tier2Compact;
+
     const float r1Y = 6.0f * scale;
     const float r1H = 30.0f * scale;
-    float x = 8.0f * scale;
+    const float shTop = 4.0f * scale;
+    const float shH = 16.0f * scale;
 
-    auto pushCmd = [&](RibbonCommand cmd, UINT iconId, const std::wstring& lbl, float wDip, bool enabled) {
-        const float w = wDip * scale;
+    // Right strip widths in DIPs
+    const float rightMargin = (tier2Compact ? 6.0f : 8.0f) * scale;
+    const float themeW = (tier2Compact ? 26.0f : (tier1Compact ? 28.0f : 30.0f)) * scale;
+    const float orbitW = (tier2Compact ? 38.0f : (tier1Compact ? 44.0f : 48.0f)) * scale;
+    const float orbitGap = (tier2Compact ? 3.0f : 4.0f) * scale;
+    const float swSize = (tier1Compact ? 14.0f : 15.0f) * scale;
+    const float swGap = 2.0f * scale;
+    const float palW = showPalette ? (10.0f * (swSize + swGap)) : 0.0f;
+    const float palGap = showPalette ? (tier1Compact ? 5.0f : 6.0f) * scale : 0.0f;
+    const float recW = showRecent ? (4.0f * (swSize + swGap)) : 0.0f;
+    const float recGap = showRecent ? (6.0f * scale) : 0.0f;
+    const float priSecW = (tier2Compact ? 44.0f : (tier1Compact ? 46.0f : 48.0f)) * scale;
+    const float priSecGap = (tier2Compact ? 3.0f : 4.0f) * scale;
+    const float totalRightW = priSecW + (showPalette ? (priSecGap + palW + palGap) : priSecGap) +
+        (showRecent ? (recW + recGap) : 0.0f) + orbitW + orbitGap + themeW;
+
+    // Left group base dimensions in DIPs
+    const float leftStart = (tier2Compact ? 6.0f : 8.0f) * scale;
+    const float cmdWStd = tier2Compact ? 22.0f : (tier1Compact ? 24.0f : 28.0f);
+    const float cmdWSaveAs = tier2Compact ? 30.0f : (tier1Compact ? 32.0f : 36.0f);
+    const float cmdGapBase = (tier2Compact ? 1.5f : (tier1Compact ? 2.0f : 3.0f)) * scale;
+    const float divPadBase = (tier2Compact ? 5.0f : (tier1Compact ? 6.0f : 8.0f)) * scale;
+    const float toolWBase = (tier2Compact ? 20.0f : (tier1Compact ? 23.0f : 26.0f)) * scale;
+    const float toolGapBase = (tier2Compact ? 1.5f : 2.0f) * scale;
+    const float shWBase = (tier2Compact ? 16.0f : (tier1Compact ? 18.0f : 20.0f)) * scale;
+    const float shGapBase = (tier2Compact ? 1.5f : 2.0f) * scale;
+
+    const float baseCmdGroupW = (5.0f * cmdWStd + cmdWSaveAs) * scale + 5.0f * cmdGapBase;
+    const float baseToolGroupW = 13.0f * toolWBase + 12.0f * toolGapBase;
+    const float baseShapeGroupW = 5.0f * shWBase + 4.0f * shGapBase;
+    const float baseDivTotal = divPadBase * 3.0f;
+    const float baseLeftW = baseCmdGroupW + baseToolGroupW + baseShapeGroupW + baseDivTotal;
+
+    const float minSep = 4.0f * scale;
+    const float maxLeftEnd = fW - rightMargin - totalRightW - minSep;
+    const float availLeftW = (std::max)(40.0f, maxLeftEnd - leftStart);
+    const float leftK = (baseLeftW > availLeftW) ? (availLeftW / baseLeftW) : 1.0f;
+
+    float x = leftStart;
+    const float cmdGap = cmdGapBase * leftK;
+    const float divPad = divPadBase * leftK;
+    const float toolW = toolWBase * leftK;
+    const float toolGap = toolGapBase * leftK;
+    const float shW = shWBase * leftK;
+    const float shGap = shGapBase * leftK;
+
+    auto pushCmd = [&](RibbonCommand cmd, UINT iconId, const std::wstring& lbl, float wDip, bool enabled, bool addGap) {
+        const float w = wDip * scale * leftK;
         m_buttons.push_back(ClickButton{
             HitKind::CommandBtn,
             static_cast<int>(cmd),
@@ -1131,21 +1210,21 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
             enabled,
             false
         });
-        x += w + 3.0f * scale;
+        x += w + (addGap ? cmdGap : 0.0f);
     };
 
     // File & Edit Group
-    pushCmd(RibbonCommand::FileNew, IDB_ICON_NEW, L"", 28.0f, true);
-    pushCmd(RibbonCommand::FileOpen, IDB_ICON_OPEN, L"", 28.0f, true);
-    pushCmd(RibbonCommand::FileSave, IDB_ICON_SAVE, L"", 28.0f, true);
-    pushCmd(RibbonCommand::FileSaveAs, IDB_ICON_SAVE, L"As", 36.0f, true);
-    pushCmd(RibbonCommand::EditUndo, IDB_ICON_UNDO, L"", 28.0f, m_canUndo);
-    pushCmd(RibbonCommand::EditRedo, IDB_ICON_REDO, L"", 28.0f, m_canRedo);
+    pushCmd(RibbonCommand::FileNew, IDB_ICON_NEW, L"", cmdWStd, true, true);
+    pushCmd(RibbonCommand::FileOpen, IDB_ICON_OPEN, L"", cmdWStd, true, true);
+    pushCmd(RibbonCommand::FileSave, IDB_ICON_SAVE, L"", cmdWStd, true, true);
+    pushCmd(RibbonCommand::FileSaveAs, IDB_ICON_SAVE, L"As", cmdWSaveAs, true, true);
+    pushCmd(RibbonCommand::EditUndo, IDB_ICON_UNDO, L"", cmdWStd, m_canUndo, true);
+    pushCmd(RibbonCommand::EditRedo, IDB_ICON_REDO, L"", cmdWStd, m_canRedo, false);
 
-    m_row1DividersX.push_back(x + 3.0f * scale);
-    x += 8.0f * scale;
+    m_row1DividersX.push_back(x + divPad * 0.5f);
+    x += divPad;
 
-    // Tools Group (Phase 2 active + Phase 3/4 slots ready)
+    // Tools Group
     struct ToolSlot { tools::ToolId id; UINT icon; bool enabled; };
     const ToolSlot kTools[] = {
         { tools::ToolId::Pencil,        IDB_ICON_PENCIL,        true },
@@ -1160,7 +1239,6 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         { tools::ToolId::MagicWand,     IDB_ICON_MAGIC_WAND,    true },
         { tools::ToolId::GrabCutMarker, IDB_ICON_REMOVE_BG,     true }
     };
-    const float toolW = 26.0f * scale;
     for (const ToolSlot& ts : kTools)
     {
         m_buttons.push_back(ClickButton{
@@ -1172,7 +1250,7 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
             ts.enabled,
             ts.enabled && (m_activeTool == ts.id)
         });
-        x += toolW + 2.0f * scale;
+        x += toolW + toolGap;
     }
 
     // GrabCut FG (#16A34A) / BG (#DC2626) marker quick-toggle buttons
@@ -1185,7 +1263,7 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         !m_grabCutBusy,
         (m_activeTool == tools::ToolId::GrabCutMarker) && m_grabCutIsFg
     });
-    x += toolW + 2.0f * scale;
+    x += toolW + toolGap;
     m_buttons.push_back(ClickButton{
         HitKind::GrabCutBgBtn,
         0,
@@ -1195,16 +1273,12 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         !m_grabCutBusy,
         (m_activeTool == tools::ToolId::GrabCutMarker) && !m_grabCutIsFg
     });
-    x += toolW + 4.0f * scale;
+    x += toolW;
 
-    m_row1DividersX.push_back(x + 2.0f * scale);
-    x += 7.0f * scale;
+    m_row1DividersX.push_back(x + divPad * 0.5f);
+    x += divPad;
 
     // 10 ShapeKind compact 5x2 selector
-    const float shW = 20.0f * scale;
-    const float shH = 16.0f * scale;
-    const float shGap = 2.0f * scale;
-    const float shTop = 4.0f * scale;
     for (int i = 0; i < 10; ++i)
     {
         const int col = i % 5;
@@ -1222,21 +1296,12 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
             (m_activeTool == tools::ToolId::Shape && m_shapeKind == sk)
         });
     }
-    x += 5.0f * (shW + shGap) + 4.0f * scale;
-    m_row1DividersX.push_back(x + 2.0f * scale);
-    x += 7.0f * scale;
+    x += 5.0f * shW + 4.0f * shGap;
+    m_row1DividersX.push_back(x + divPad * 0.5f);
+    x += divPad;
 
-    // Colors & Theme (right-aligned or flowing cleanly from x)
-    const float fW = static_cast<float>(clientW);
-    const float themeW = 30.0f * scale;
-    const float orbitW = 48.0f * scale;
-    const float swSize = 15.0f * scale;
-    const float swGap = 2.0f * scale;
-    const float palW = 10.0f * (swSize + swGap);
-    const float recW = 4.0f * (swSize + swGap);
-    const float priSecW = 48.0f * scale;
-    const float totalColorW = priSecW + palW + recW + orbitW + themeW + 24.0f * scale;
-    float cx = (std::max)(x, fW - totalColorW - 8.0f * scale);
+    // Colors & Theme (strictly right-aligned with zero overlap)
+    float cx = (std::max)(x, fW - rightMargin - totalRightW);
 
     // Primary / Secondary Swatches + Swap
     m_primarySwatchRect = D2D1::RectF(cx, r1Y + 2.0f * scale, cx + 18.0f * scale, r1Y + 20.0f * scale);
@@ -1249,26 +1314,29 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
     });
     m_buttons.push_back(ClickButton{
         HitKind::SwapColorsBtn, 0,
-        D2D1::RectF(cx + 30.0f * scale, r1Y + 6.0f * scale, cx + 44.0f * scale, r1Y + 24.0f * scale),
+        D2D1::RectF(cx + 30.0f * scale, r1Y + 6.0f * scale, cx + priSecW - 2.0f * scale, r1Y + 24.0f * scale),
         0, L"\x21C4", true, false
     });
-    cx += priSecW + 4.0f * scale;
+    cx += priSecW + priSecGap;
 
     // 20-color palette (10x2)
-    for (int i = 0; i < 20; ++i)
+    if (showPalette)
     {
-        const int col = i % 10;
-        const int row = i / 10;
-        const float px = cx + static_cast<float>(col) * (swSize + swGap);
-        const float py = shTop + static_cast<float>(row) * (swSize + swGap);
-        m_buttons.push_back(ClickButton{
-            HitKind::PaletteSwatch, i, D2D1::RectF(px, py, px + swSize, py + swSize), 0, L"", true, false
-        });
+        for (int i = 0; i < 20; ++i)
+        {
+            const int col = i % 10;
+            const int row = i / 10;
+            const float px = cx + static_cast<float>(col) * (swSize + swGap);
+            const float py = shTop + static_cast<float>(row) * (swSize + swGap);
+            m_buttons.push_back(ClickButton{
+                HitKind::PaletteSwatch, i, D2D1::RectF(px, py, px + swSize, py + swSize), 0, L"", true, false
+            });
+        }
+        cx += palW + palGap;
     }
-    cx += palW + 6.0f * scale;
 
-    // Recent colors (4x2) if space permits
-    if (cx + recW + orbitW + themeW + 8.0f * scale <= fW)
+    // Recent colors (4x2)
+    if (showRecent)
     {
         for (int i = 0; i < static_cast<int>(m_recentColors.size()) && i < 8; ++i)
         {
@@ -1280,20 +1348,20 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
                 HitKind::RecentSwatch, i, D2D1::RectF(px, py, px + swSize, py + swSize), 0, L"", true, false
             });
         }
-        cx += recW + 6.0f * scale;
+        cx += recW + recGap;
     }
 
     // HueOrbit popup trigger
     m_buttons.push_back(ClickButton{
         HitKind::HueOrbitBtn, 0, D2D1::RectF(cx, r1Y, cx + orbitW, r1Y + r1H), 0, L"Hue", true, false
     });
-    cx += orbitW + 4.0f * scale;
+    cx += orbitW + orbitGap;
 
     // Theme toggle
     m_buttons.push_back(ClickButton{
         HitKind::CommandBtn,
         static_cast<int>(RibbonCommand::ToggleTheme),
-        D2D1::RectF((std::min)(cx, fW - themeW - 8.0f * scale), r1Y, (std::min)(cx + themeW, fW - 8.0f * scale), r1Y + r1H),
+        D2D1::RectF(cx, r1Y, cx + themeW, r1Y + r1H),
         IDB_ICON_THEME_TOGGLE,
         L"",
         true,
@@ -1307,12 +1375,30 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
     const int r2H = LayoutMetrics::ScaleDip(36, m_dpi);
     const int r2BtnH = LayoutMetrics::ScaleDip(28, m_dpi);
     const int r2BtnTop = r2Top + (r2H - r2BtnH) / 2;
+    const int swCtrlY = r2Top + LayoutMetrics::ScaleDip(4, m_dpi);
+    const int swCtrlH = LayoutMetrics::ScaleDip(28, m_dpi);
 
-    // Right side: Image & View strip
-    const float rightViewW = 468.0f * scale;
-    float rx = (std::max)(8.0f * scale, fW - rightViewW - 8.0f * scale);
-    auto pushImgBtn = [&](RibbonCommand cmd, const std::wstring& lbl, float wDip, bool enabled) {
-        const float bw = wDip * scale;
+    const bool r2Compact = fW < (1120.0f * scale);
+    const bool r2UltraCompact = fW < (860.0f * scale);
+
+    const float r2RightGap = (r2Compact ? 2.0f : 3.0f) * scale;
+    const float wCrop  = (r2UltraCompact ? 30.0f : (r2Compact ? 34.0f : 40.0f)) * scale;
+    const float w90L   = (r2UltraCompact ? 24.0f : (r2Compact ? 28.0f : 32.0f)) * scale;
+    const float w90R   = (r2UltraCompact ? 24.0f : (r2Compact ? 28.0f : 32.0f)) * scale;
+    const float w180   = (r2UltraCompact ? 24.0f : (r2Compact ? 26.0f : 32.0f)) * scale;
+    const float wFlipH = (r2UltraCompact ? 30.0f : (r2Compact ? 34.0f : 38.0f)) * scale;
+    const float wFlipV = (r2UltraCompact ? 30.0f : (r2Compact ? 34.0f : 38.0f)) * scale;
+    const float wResize= (r2UltraCompact ? 38.0f : (r2Compact ? 42.0f : 48.0f)) * scale;
+    const int swGapPx  = LayoutMetrics::ScaleDip(r2UltraCompact ? 2 : 4, m_dpi);
+    const int rulerW   = LayoutMetrics::ScaleDip(r2UltraCompact ? 56 : (r2Compact ? 64 : 74), m_dpi);
+    const int gridW    = LayoutMetrics::ScaleDip(r2UltraCompact ? 52 : (r2Compact ? 60 : 70), m_dpi);
+
+    const float rightViewW = wCrop + w90L + w90R + w180 + wFlipH + wFlipV + wResize +
+        7.0f * r2RightGap + static_cast<float>(swGapPx + rulerW + swGapPx + gridW);
+    const float rightStartX = (std::max)(leftStart, fW - rightMargin - rightViewW);
+    float rx = rightStartX;
+
+    auto pushImgBtn = [&](RibbonCommand cmd, const std::wstring& lbl, float bw, bool enabled) {
         m_buttons.push_back(ClickButton{
             HitKind::CommandBtn,
             static_cast<int>(cmd),
@@ -1322,211 +1408,232 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
             enabled,
             false
         });
-        rx += bw + 3.0f * scale;
+        rx += bw + r2RightGap;
     };
 
-    pushImgBtn(RibbonCommand::CropToSelection, L"Crop", 40.0f, m_hasSelection);
-    pushImgBtn(RibbonCommand::Rotate90CCW, L"90L", 32.0f, true);
-    pushImgBtn(RibbonCommand::Rotate90CW, L"90R", 32.0f, true);
-    pushImgBtn(RibbonCommand::Rotate180, L"180", 32.0f, true);
-    pushImgBtn(RibbonCommand::FlipHorizontal, L"FlipH", 38.0f, true);
-    pushImgBtn(RibbonCommand::FlipVertical, L"FlipV", 38.0f, true);
-    pushImgBtn(RibbonCommand::ResizeDialog, L"Resize", 48.0f, true);
+    pushImgBtn(RibbonCommand::CropToSelection, L"Crop", wCrop, m_hasSelection);
+    pushImgBtn(RibbonCommand::Rotate90CCW, L"90L", w90L, true);
+    pushImgBtn(RibbonCommand::Rotate90CW, L"90R", w90R, true);
+    pushImgBtn(RibbonCommand::Rotate180, L"180", w180, true);
+    pushImgBtn(RibbonCommand::FlipHorizontal, L"FlipH", wFlipH, true);
+    pushImgBtn(RibbonCommand::FlipVertical, L"FlipV", wFlipV, true);
+    pushImgBtn(RibbonCommand::ResizeDialog, L"Resize", wResize, true);
 
-    const int rulerW = LayoutMetrics::ScaleDip(74, m_dpi);
-    const int gridW = LayoutMetrics::ScaleDip(70, m_dpi);
-    const int swCtrlY = r2Top + LayoutMetrics::ScaleDip(4, m_dpi);
-    const int swCtrlH = LayoutMetrics::ScaleDip(28, m_dpi);
+    const int rxInt = static_cast<int>(std::lround(rx));
     if (m_rulerSwitch.GetSafeHwnd())
     {
-        m_rulerSwitch.MoveWindow(static_cast<int>(std::lround(rx)) + LayoutMetrics::ScaleDip(4, m_dpi), swCtrlY, rulerW, swCtrlH);
+        m_rulerSwitch.MoveWindow(rxInt + swGapPx, swCtrlY, rulerW, swCtrlH);
     }
     if (m_gridSwitch.GetSafeHwnd())
     {
-        m_gridSwitch.MoveWindow(static_cast<int>(std::lround(rx)) + LayoutMetrics::ScaleDip(8, m_dpi) + rulerW, swCtrlY, gridW, swCtrlH);
+        m_gridSwitch.MoveWindow(rxInt + swGapPx * 2 + rulerW, swCtrlY, gridW, swCtrlH);
     }
 
-    // Left side: Contextual Tool Options
-    int lx = LayoutMetrics::ScaleDip(8, m_dpi);
+    // Left side: Contextual Tool Options with proportional scaling into [lx, rightStartX - 4*scale]
+    const int lxStart = LayoutMetrics::ScaleDip(8, m_dpi);
+    const int maxLeftRight = (std::max)(lxStart + 20, static_cast<int>(std::floor(rightStartX - 4.0f * scale)));
+    const int availLeft = maxLeftRight - lxStart;
+
+    struct LeftItem {
+        enum Kind { Control, Button } kind = Control;
+        CWnd* wnd = nullptr;
+        int y = 0;
+        int h = 0;
+        int moveH = 0;
+        HitKind btnKind = HitKind::CommandBtn;
+        int tag = 0;
+        std::wstring label;
+        bool enabled = true;
+        bool active = false;
+        int desiredDip = 0;
+    };
+
+    std::vector<LeftItem> leftItems;
+    int desiredGapDip = 4;
+
+    auto addCtrl = [&](CWnd& wnd, int desiredDip, int y, int h, int moveH = -1) {
+        LeftItem item{};
+        item.kind = LeftItem::Control;
+        item.wnd = &wnd;
+        item.y = y;
+        item.h = h;
+        item.moveH = (moveH > 0) ? moveH : h;
+        item.desiredDip = desiredDip;
+        leftItems.push_back(std::move(item));
+    };
+    auto addBtn = [&](HitKind hk, int tag, const std::wstring& lbl, int desiredDip, bool enabled, bool active = false) {
+        LeftItem item{};
+        item.kind = LeftItem::Button;
+        item.btnKind = hk;
+        item.tag = tag;
+        item.label = lbl;
+        item.enabled = enabled;
+        item.active = active;
+        item.desiredDip = desiredDip;
+        leftItems.push_back(std::move(item));
+    };
+
     if (m_activeTool == tools::ToolId::Brush)
     {
-        const int tabsW = LayoutMetrics::ScaleDip(244, m_dpi);
-        const int szW = LayoutMetrics::ScaleDip(142, m_dpi);
-        const int opW = LayoutMetrics::ScaleDip(142, m_dpi);
-        const int dialW = LayoutMetrics::ScaleDip(80, m_dpi);
-        if (m_brushStyleTabs.GetSafeHwnd()) m_brushStyleTabs.MoveWindow(lx, swCtrlY, tabsW, swCtrlH);
-        lx += tabsW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_sizeSlider.GetSafeHwnd()) m_sizeSlider.MoveWindow(lx, swCtrlY, szW, swCtrlH);
-        lx += szW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_opacitySlider.GetSafeHwnd()) m_opacitySlider.MoveWindow(lx, swCtrlY, opW, swCtrlH);
-        lx += opW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_angleDial.GetSafeHwnd()) m_angleDial.MoveWindow(lx, r2Top, dialW, r2H);
+        desiredGapDip = 6;
+        addCtrl(m_brushStyleTabs, 244, swCtrlY, swCtrlH);
+        addCtrl(m_sizeSlider, 142, swCtrlY, swCtrlH);
+        addCtrl(m_opacitySlider, 142, swCtrlY, swCtrlH);
+        if (m_brushStyle == tools::BrushStyle::Calligraphy)
+        {
+            addCtrl(m_angleDial, 80, r2Top, r2H);
+        }
     }
     else if (m_activeTool == tools::ToolId::Pencil)
     {
-        const int szW = LayoutMetrics::ScaleDip(160, m_dpi);
-        const int aaW = LayoutMetrics::ScaleDip(66, m_dpi);
-        if (m_sizeSlider.GetSafeHwnd()) m_sizeSlider.MoveWindow(lx, swCtrlY, szW, swCtrlH);
-        lx += szW + LayoutMetrics::ScaleDip(8, m_dpi);
-        if (m_pencilAASwitch.GetSafeHwnd()) m_pencilAASwitch.MoveWindow(lx, swCtrlY, aaW, swCtrlH);
+        desiredGapDip = 8;
+        addCtrl(m_sizeSlider, 160, swCtrlY, swCtrlH);
+        addCtrl(m_pencilAASwitch, 66, swCtrlY, swCtrlH);
     }
     else if (m_activeTool == tools::ToolId::Eraser)
     {
-        const int szW = LayoutMetrics::ScaleDip(170, m_dpi);
-        const int opW = LayoutMetrics::ScaleDip(170, m_dpi);
-        if (m_sizeSlider.GetSafeHwnd()) m_sizeSlider.MoveWindow(lx, swCtrlY, szW, swCtrlH);
-        lx += szW + LayoutMetrics::ScaleDip(8, m_dpi);
-        if (m_opacitySlider.GetSafeHwnd()) m_opacitySlider.MoveWindow(lx, swCtrlY, opW, swCtrlH);
+        desiredGapDip = 8;
+        addCtrl(m_sizeSlider, 170, swCtrlY, swCtrlH);
+        addCtrl(m_opacitySlider, 170, swCtrlY, swCtrlH);
     }
     else if (m_activeTool == tools::ToolId::Fill)
     {
-        const int tolW = LayoutMetrics::ScaleDip(230, m_dpi);
-        if (m_fillTolSlider.GetSafeHwnd()) m_fillTolSlider.MoveWindow(lx, swCtrlY, tolW, swCtrlH);
+        desiredGapDip = 6;
+        addCtrl(m_fillTolSlider, 230, swCtrlY, swCtrlH);
     }
     else if (m_activeTool == tools::ToolId::Shape)
     {
-        const int stW = LayoutMetrics::ScaleDip(80, m_dpi);
-        const int flW = LayoutMetrics::ScaleDip(64, m_dpi);
-        const int wdW = LayoutMetrics::ScaleDip(165, m_dpi);
-        const int aaW = LayoutMetrics::ScaleDip(62, m_dpi);
-        if (m_shapeStrokeSwitch.GetSafeHwnd()) m_shapeStrokeSwitch.MoveWindow(lx, swCtrlY, stW, swCtrlH);
-        lx += stW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_shapeFillSwitch.GetSafeHwnd()) m_shapeFillSwitch.MoveWindow(lx, swCtrlY, flW, swCtrlH);
-        lx += flW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_shapeWidthSlider.GetSafeHwnd()) m_shapeWidthSlider.MoveWindow(lx, swCtrlY, wdW, swCtrlH);
-        lx += wdW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_shapeAASwitch.GetSafeHwnd()) m_shapeAASwitch.MoveWindow(lx, swCtrlY, aaW, swCtrlH);
+        desiredGapDip = 6;
+        addCtrl(m_shapeStrokeSwitch, 80, swCtrlY, swCtrlH);
+        addCtrl(m_shapeFillSwitch, 64, swCtrlY, swCtrlH);
+        addCtrl(m_shapeWidthSlider, 165, swCtrlY, swCtrlH);
+        addCtrl(m_shapeAASwitch, 62, swCtrlY, swCtrlH);
     }
     else if (m_activeTool == tools::ToolId::Text)
     {
-        const int comboW = LayoutMetrics::ScaleDip(138, m_dpi);
-        const int szW = LayoutMetrics::ScaleDip(156, m_dpi);
+        desiredGapDip = 6;
         const int comboH = LayoutMetrics::ScaleDip(24, m_dpi);
         const int comboY = r2Top + (r2H - comboH) / 2;
-        if (m_textFontCombo.GetSafeHwnd()) m_textFontCombo.MoveWindow(lx, comboY, comboW, LayoutMetrics::ScaleDip(220, m_dpi));
-        lx += comboW + LayoutMetrics::ScaleDip(6, m_dpi);
-        if (m_textSizeSlider.GetSafeHwnd()) m_textSizeSlider.MoveWindow(lx, swCtrlY, szW, swCtrlH);
-        lx += szW + LayoutMetrics::ScaleDip(8, m_dpi);
-
-        const float biuW = 26.0f * scale;
-        float fx = static_cast<float>(lx);
-        m_buttons.push_back(ClickButton{
-            HitKind::TextBoldBtn, 0,
-            D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + biuW, static_cast<float>(r2BtnTop + r2BtnH)),
-            0, L"B", true, m_textBold
-        });
-        fx += biuW + 3.0f * scale;
-        m_buttons.push_back(ClickButton{
-            HitKind::TextItalicBtn, 0,
-            D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + biuW, static_cast<float>(r2BtnTop + r2BtnH)),
-            0, L"I", true, m_textItalic
-        });
-        fx += biuW + 3.0f * scale;
-        m_buttons.push_back(ClickButton{
-            HitKind::TextUnderlineBtn, 0,
-            D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + biuW, static_cast<float>(r2BtnTop + r2BtnH)),
-            0, L"U", true, m_textUnderline
-        });
+        addCtrl(m_textFontCombo, 138, comboY, comboH, LayoutMetrics::ScaleDip(220, m_dpi));
+        addCtrl(m_textSizeSlider, 156, swCtrlY, swCtrlH);
+        addBtn(HitKind::TextBoldBtn, 0, L"B", 26, true, m_textBold);
+        addBtn(HitKind::TextItalicBtn, 0, L"I", 26, true, m_textItalic);
+        addBtn(HitKind::TextUnderlineBtn, 0, L"U", 26, true, m_textUnderline);
     }
     else if (m_activeTool == tools::ToolId::Picker)
     {
-        const int allW = LayoutMetrics::ScaleDip(116, m_dpi);
-        if (m_pickerAllSwitch.GetSafeHwnd()) m_pickerAllSwitch.MoveWindow(lx, swCtrlY, allW, swCtrlH);
+        desiredGapDip = 6;
+        addCtrl(m_pickerAllSwitch, 116, swCtrlY, swCtrlH);
     }
     else if (m_activeTool == tools::ToolId::Zoom)
     {
-        float fx = static_cast<float>(lx);
-        const float b1W = 48.0f * scale;
-        const float b2W = 44.0f * scale;
-        m_buttons.push_back(ClickButton{
-            HitKind::CommandBtn, static_cast<int>(RibbonCommand::Zoom100),
-            D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + b1W, static_cast<float>(r2BtnTop + r2BtnH)),
-            0, L"100%", true, false
-        });
-        fx += b1W + 4.0f * scale;
-        m_buttons.push_back(ClickButton{
-            HitKind::CommandBtn, static_cast<int>(RibbonCommand::ZoomFit),
-            D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + b2W, static_cast<float>(r2BtnTop + r2BtnH)),
-            0, L"Fit", true, false
-        });
+        desiredGapDip = 4;
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::Zoom100), L"100%", 48, true);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::ZoomFit), L"Fit", 44, true);
     }
     else if (m_activeTool == tools::ToolId::SelectRect || m_activeTool == tools::ToolId::SelectLasso)
     {
-        float fx = static_cast<float>(lx);
-        auto addSelBtn = [&](RibbonCommand cmd, const wchar_t* lbl, bool enabled) {
-            const float bw = 42.0f * scale;
-            m_buttons.push_back(ClickButton{
-                HitKind::CommandBtn, static_cast<int>(cmd),
-                D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + bw, static_cast<float>(r2BtnTop + r2BtnH)),
-                0, lbl, enabled, false
-            });
-            fx += bw + 4.0f * scale;
-        };
-        addSelBtn(RibbonCommand::SelectAll, L"All", true);
-        addSelBtn(RibbonCommand::SelectInvert, L"Invert", m_hasSelection);
-        addSelBtn(RibbonCommand::DeleteSelection, L"Del", m_hasSelection);
-        const int tabsW = LayoutMetrics::ScaleDip(132, m_dpi);
-        if (m_selectInterpTabs.GetSafeHwnd())
-        {
-            m_selectInterpTabs.MoveWindow(static_cast<int>(std::lround(fx)) + LayoutMetrics::ScaleDip(4, m_dpi), swCtrlY, tabsW, swCtrlH);
-        }
+        desiredGapDip = 4;
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::SelectAll), L"All", 42, true);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::SelectInvert), L"Invert", 44, m_hasSelection);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::DeleteSelection), L"Del", 38, m_hasSelection);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::Deselect), L"Deselect", 56, m_hasSelection);
+        addCtrl(m_selectInterpTabs, 132, swCtrlY, swCtrlH);
     }
     else if (m_activeTool == tools::ToolId::MagicWand)
     {
-        const int tolW = LayoutMetrics::ScaleDip(138, m_dpi);
-        const int featherW = LayoutMetrics::ScaleDip(138, m_dpi);
-        const int contigW = LayoutMetrics::ScaleDip(104, m_dpi);
-        const int allW = LayoutMetrics::ScaleDip(102, m_dpi);
-        const int metricW = LayoutMetrics::ScaleDip(106, m_dpi);
-        const int modeW = LayoutMetrics::ScaleDip(144, m_dpi);
-        const int gap = LayoutMetrics::ScaleDip(4, m_dpi);
-
-        if (m_wandTolSlider.GetSafeHwnd()) m_wandTolSlider.MoveWindow(lx, swCtrlY, tolW, swCtrlH);
-        lx += tolW + gap;
-        if (m_wandFeatherSlider.GetSafeHwnd()) m_wandFeatherSlider.MoveWindow(lx, swCtrlY, featherW, swCtrlH);
-        lx += featherW + gap;
-        if (m_wandContigSwitch.GetSafeHwnd()) m_wandContigSwitch.MoveWindow(lx, swCtrlY, contigW, swCtrlH);
-        lx += contigW + gap;
-        if (m_wandAllLayersSwitch.GetSafeHwnd()) m_wandAllLayersSwitch.MoveWindow(lx, swCtrlY, allW, swCtrlH);
-        lx += allW + gap;
-        if (m_wandMetricTabs.GetSafeHwnd()) m_wandMetricTabs.MoveWindow(lx, swCtrlY, metricW, swCtrlH);
-        lx += metricW + gap;
-        if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.MoveWindow(lx, swCtrlY, modeW, swCtrlH);
+        desiredGapDip = 4;
+        addCtrl(m_wandTolSlider, 138, swCtrlY, swCtrlH);
+        addCtrl(m_wandFeatherSlider, 138, swCtrlY, swCtrlH);
+        addCtrl(m_wandContigSwitch, 104, swCtrlY, swCtrlH);
+        addCtrl(m_wandAllLayersSwitch, 102, swCtrlY, swCtrlH);
+        addCtrl(m_wandMetricTabs, 106, swCtrlY, swCtrlH);
+        addCtrl(m_wandModeTabs, 144, swCtrlY, swCtrlH);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::Deselect), L"Deselect", 56, m_hasSelection);
     }
     else if (m_activeTool == tools::ToolId::GrabCutMarker)
     {
-        float fx = static_cast<float>(lx);
-        auto addGcBtn = [&](RibbonCommand cmd, const wchar_t* lbl, float wDip, bool enabled) {
-            const float bw = wDip * scale;
-            m_buttons.push_back(ClickButton{
-                HitKind::CommandBtn, static_cast<int>(cmd),
-                D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + bw, static_cast<float>(r2BtnTop + r2BtnH)),
-                0, lbl, enabled, false
-            });
-            fx += bw + 3.0f * scale;
-        };
-
-        addGcBtn(RibbonCommand::GrabCutAuto, L"Auto", 42.0f, !m_grabCutBusy);
-
-        const int tabsW = LayoutMetrics::ScaleDip(124, m_dpi);
-        const int szW = LayoutMetrics::ScaleDip(132, m_dpi);
-        const int gap = LayoutMetrics::ScaleDip(4, m_dpi);
-        int cxCtrl = static_cast<int>(std::lround(fx)) + LayoutMetrics::ScaleDip(2, m_dpi);
-        if (m_grabCutBrushTabs.GetSafeHwnd()) m_grabCutBrushTabs.MoveWindow(cxCtrl, swCtrlY, tabsW, swCtrlH);
-        cxCtrl += tabsW + gap;
-        if (m_grabCutSizeSlider.GetSafeHwnd()) m_grabCutSizeSlider.MoveWindow(cxCtrl, swCtrlY, szW, swCtrlH);
-        cxCtrl += szW + gap;
-        fx = static_cast<float>(cxCtrl);
-
-        addGcBtn(RibbonCommand::GrabCutRefine, L"Refine", 48.0f, !m_grabCutBusy && (m_grabCutHasSession || m_grabCutHasStrokes));
-        addGcBtn(RibbonCommand::GrabCutApply, L"Apply", 44.0f, !m_grabCutBusy && m_grabCutHasResult);
-        addGcBtn(RibbonCommand::GrabCutExtract, L"Extract", 50.0f, !m_grabCutBusy && m_grabCutHasResult);
-        addGcBtn(RibbonCommand::GrabCutToMask, L"To Mask", 56.0f, !m_grabCutBusy && m_grabCutHasResult);
-        addGcBtn(
-            RibbonCommand::GrabCutCancelOrClear,
+        desiredGapDip = 3;
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::GrabCutAuto), L"Auto", 42, !m_grabCutBusy);
+        addCtrl(m_grabCutBrushTabs, 124, swCtrlY, swCtrlH);
+        addCtrl(m_grabCutSizeSlider, 132, swCtrlY, swCtrlH);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::GrabCutRefine), L"Refine", 48, !m_grabCutBusy && (m_grabCutHasSession || m_grabCutHasStrokes));
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::GrabCutApply), L"Apply", 44, !m_grabCutBusy && m_grabCutHasResult);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::GrabCutExtract), L"Extract", 50, !m_grabCutBusy && m_grabCutHasResult);
+        addBtn(HitKind::CommandBtn, static_cast<int>(RibbonCommand::GrabCutToMask), L"To Mask", 56, !m_grabCutBusy && m_grabCutHasResult);
+        addBtn(
+            HitKind::CommandBtn,
+            static_cast<int>(RibbonCommand::GrabCutCancelOrClear),
             m_grabCutBusy ? L"Cancel" : L"Clear",
-            48.0f,
+            48,
             m_grabCutBusy || m_grabCutHasResult || m_grabCutHasSession || m_grabCutHasStrokes);
+    }
+
+    if (!leftItems.empty())
+    {
+        int gapPx = LayoutMetrics::ScaleDip(desiredGapDip, m_dpi);
+        const int numGaps = static_cast<int>(leftItems.size()) - 1;
+        int totalDesiredPx = 0;
+        for (const auto& item : leftItems)
+        {
+            totalDesiredPx += LayoutMetrics::ScaleDip(item.desiredDip, m_dpi);
+        }
+
+        if (totalDesiredPx + numGaps * gapPx > availLeft)
+        {
+            gapPx = (std::min)(gapPx, LayoutMetrics::ScaleDip(2, m_dpi));
+            if (totalDesiredPx + numGaps * gapPx > availLeft)
+            {
+                gapPx = (std::min)(gapPx, 1);
+            }
+        }
+        const int availForItems = (std::max)(static_cast<int>(leftItems.size()), availLeft - numGaps * gapPx);
+        const float ratio = (totalDesiredPx > availForItems && totalDesiredPx > 0)
+            ? (static_cast<float>(availForItems) / static_cast<float>(totalDesiredPx))
+            : 1.0f;
+
+        int curX = lxStart;
+        for (size_t i = 0; i < leftItems.size(); ++i)
+        {
+            const LeftItem& item = leftItems[i];
+            const int desiredPx = LayoutMetrics::ScaleDip(item.desiredDip, m_dpi);
+            int wPx = (ratio < 1.0f)
+                ? (std::max)(1, static_cast<int>(std::floor(static_cast<float>(desiredPx) * ratio)))
+                : desiredPx;
+            if (curX + wPx > maxLeftRight)
+            {
+                wPx = (std::max)(1, maxLeftRight - curX);
+            }
+
+            if (item.kind == LeftItem::Control)
+            {
+                if (item.wnd && item.wnd->GetSafeHwnd())
+                {
+                    item.wnd->MoveWindow(curX, item.y, wPx, item.moveH);
+                }
+            }
+            else
+            {
+                m_buttons.push_back(ClickButton{
+                    item.btnKind,
+                    item.tag,
+                    D2D1::RectF(
+                        static_cast<float>(curX),
+                        static_cast<float>(r2BtnTop),
+                        static_cast<float>(curX + wPx),
+                        static_cast<float>(r2BtnTop + r2BtnH)),
+                    0,
+                    item.label,
+                    item.enabled,
+                    item.active
+                });
+            }
+            curX += wPx + gapPx;
+            if (curX >= maxLeftRight)
+            {
+                curX = maxLeftRight;
+            }
+        }
     }
 
     UpdateContextControlVisibility();
@@ -1611,17 +1718,27 @@ void RibbonBar::InvokeButton(const ClickButton& btn, bool rightClick)
         }
         break;
     case HitKind::ShapeBtn:
-        m_shapeKind = static_cast<tools::ShapeKind>(btn.tag);
+    {
+        const tools::ShapeKind chosenKind = static_cast<tools::ShapeKind>(btn.tag);
+        m_shapeKind = chosenKind;
+        if (onShapeKindSelected)
+        {
+            onShapeKindSelected(chosenKind);
+        }
         SetActiveTool(tools::ToolId::Shape);
         if (onToolSelected)
         {
             onToolSelected(tools::ToolId::Shape);
         }
-        if (onShapeKindSelected)
+        if (GetSafeHwnd())
         {
-            onShapeKindSelected(m_shapeKind);
+            CRect rc;
+            GetClientRect(&rc);
+            RebuildLayout(rc.Width(), rc.Height());
+            Invalidate(FALSE);
         }
         break;
+    }
     case HitKind::PrimarySwatch:
         m_editingPrimary = true;
         Invalidate(FALSE);
@@ -1887,7 +2004,7 @@ bool RibbonBar::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {
@@ -2150,7 +2267,8 @@ void RibbonBar::Render(int clientW, int clientH)
                     static_cast<UINT32>(btn.label.size()),
                     fmt,
                     tr,
-                    m_brush.Get());
+                    m_brush.Get(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         }
     }

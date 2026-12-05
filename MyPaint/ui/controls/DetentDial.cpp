@@ -4,8 +4,10 @@
 #include "../LayoutMetrics.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -15,6 +17,32 @@ namespace mypaint::ui::controls {
 
 namespace {
 constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+
+std::unordered_map<HWND, std::chrono::steady_clock::time_point>& GetDialLastPresentMap()
+{
+    static std::unordered_map<HWND, std::chrono::steady_clock::time_point> map;
+    return map;
+}
+
+void FramePaceDialUpdateWindow(HWND hWnd)
+{
+    if (!hWnd || !::IsWindow(hWnd))
+    {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    auto& map = GetDialLastPresentMap();
+    auto it = map.find(hWnd);
+    const bool elapsed = (it == map.end()) ||
+        (std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second).count() >= 8);
+    MSG peekMsg{};
+    const bool queueEmpty = (::PeekMessageW(&peekMsg, hWnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) == FALSE);
+    if (elapsed || queueEmpty)
+    {
+        map[hWnd] = now;
+        ::UpdateWindow(hWnd);
+    }
+}
 }
 
 BEGIN_MESSAGE_MAP(DetentDial, CWnd)
@@ -118,6 +146,10 @@ int DetentDial::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 void DetentDial::OnDestroy()
 {
+    if (m_hWnd)
+    {
+        GetDialLastPresentMap().erase(m_hWnd);
+    }
     DiscardDeviceResources();
     m_valueFormat.Reset();
     m_dwriteFactory.Reset();
@@ -275,6 +307,10 @@ void DetentDial::UpdateFromPoint(CPoint pt, bool isFinalRelease)
     {
         m_onChanged(m_angleDeg, isFinalRelease);
     }
+    if (m_dragging && !isFinalRelease)
+    {
+        FramePaceDialUpdateWindow(m_hWnd);
+    }
 }
 
 bool DetentDial::EnsureDeviceIndependentResources()
@@ -342,7 +378,7 @@ bool DetentDial::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {

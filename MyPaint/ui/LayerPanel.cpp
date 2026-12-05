@@ -129,6 +129,21 @@ void LayerPanel::RefreshFromDocument()
     }
 }
 
+void LayerPanel::InvalidateActiveLayerThumb()
+{
+    if (m_doc)
+    {
+        if (const core::Layer* active = m_doc->ActiveLayer())
+        {
+            m_thumbCache.erase(active->id);
+        }
+    }
+    if (GetSafeHwnd())
+    {
+        Invalidate(FALSE);
+    }
+}
+
 void LayerPanel::SetThemeMode(ThemeMode mode)
 {
     if (m_theme.Mode() == mode)
@@ -225,7 +240,6 @@ int LayerPanel::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
         const float clamped = (std::max)(0.0f, (std::min)(1.0f, val / 100.0f));
         active->opacity = clamped;
-        m_doc->Composite();
 
         if (isFinalRelease)
         {
@@ -241,11 +255,36 @@ int LayerPanel::OnCreate(LPCREATESTRUCT lpCreateStruct)
             }
             m_opacityDragging = false;
             m_opacityBeforeLayer.reset();
+            m_hasLastOpacityPresentTime = false;
+            Invalidate(FALSE);
+            if (m_onLayersChanged)
+            {
+                m_onLayersChanged(true);
+            }
+            else
+            {
+                m_doc->Composite();
+            }
         }
-
-        if (m_onLayersChanged)
+        else
         {
-            m_onLayersChanged(true);
+            Invalidate(FALSE);
+            const auto now = std::chrono::steady_clock::now();
+            if (!m_hasLastOpacityPresentTime ||
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastOpacityPresentTime).count() >= 8)
+            {
+                m_lastOpacityPresentTime = now;
+                m_hasLastOpacityPresentTime = true;
+                UpdateWindow();
+            }
+            if (m_onOpacityPreview)
+            {
+                m_onOpacityPreview();
+            }
+            else if (m_onLayersChanged)
+            {
+                m_onLayersChanged(true);
+            }
         }
     });
 
@@ -916,7 +955,7 @@ bool LayerPanel::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h)),
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY),
             m_renderTarget.GetAddressOf());
         if (FAILED(hr))
         {

@@ -661,14 +661,25 @@ TEST_CASE(MagicWand_SelectionCombination_And_UndoRedo) {
     ASSERT_EQ(rig.doc.Selection().GetAlpha(6, 6), static_cast<uint8_t>(0));
     ASSERT_EQ(rig.history.UndoCount(), size_t(3));
 
-    // 4. Ctrl+Shift+I Invert -> 1600 - 84 = 1516 px
-    ASSERT_TRUE(wand.OnKeyDown(rig.ctx, kVkI, true, true, false));
+    // 4. Invert selection via SelectionMask::Invert() + SelectionChangeCommand -> 1600 - 84 = 1516 px
+    {
+        SelectionMask before = rig.doc.Selection();
+        rig.doc.Selection().Invert();
+        SelectionMask after = rig.doc.Selection();
+        rig.history.Push(std::make_unique<SelectionChangeCommand>(
+            std::move(before), std::move(after), L"Invert Selection"));
+        rig.doc.SetModified(true);
+        if (rig.ctx.onSelectionChanged) {
+            rig.ctx.onSelectionChanged();
+        }
+    }
     ASSERT_EQ(CountSelectedPixels(rig.doc.Selection()), size_t(1516));
     ASSERT_EQ(rig.doc.Selection().GetAlpha(6, 6), static_cast<uint8_t>(255));
     ASSERT_EQ(rig.doc.Selection().GetAlpha(3, 3), static_cast<uint8_t>(0));
     ASSERT_EQ(rig.history.UndoCount(), size_t(4));
 
-    // Non-Ctrl+Shift+I should not trigger invert
+    // Dead duplicate MagicWandTool::OnKeyDown override removed (R2 #13): returns false without mutating history
+    ASSERT_FALSE(wand.OnKeyDown(rig.ctx, kVkI, true, true, false));
     ASSERT_FALSE(wand.OnKeyDown(rig.ctx, kVkI, false, true, false));
     ASSERT_EQ(rig.history.UndoCount(), size_t(4));
 
@@ -773,6 +784,82 @@ TEST_CASE(MagicWandTool_OptionsClampingAndEdgeNoOps) {
     wand.BuildOverlay(overlay);
     ASSERT_TRUE(overlay.rects.empty());
     ASSERT_TRUE(overlay.lines.empty());
+}
+
+TEST_CASE(MagicWand_DeselectAndEmptyInvertPolicy) {
+    WandTestRig rig(32, 32, {20, 20, 20, 255});
+    FillRect(rig.doc.ActiveLayer()->buffer, RectI{8, 8, 12, 12}, {220, 60, 40, 255});
+    rig.doc.Composite();
+
+    auto guardedInvert = [&](Document& doc, HistoryManager& history) -> bool {
+        if (!doc.Selection().HasSelection()) {
+            return false; // R2 #13 empty-selection invert guard policy
+        }
+        SelectionMask before = doc.Selection();
+        doc.Selection().Invert();
+        SelectionMask after = doc.Selection();
+        history.Push(std::make_unique<SelectionChangeCommand>(
+            std::move(before), std::move(after), L"Invert Selection"));
+        return true;
+    };
+
+    auto deselect = [&](Document& doc, HistoryManager& history) -> bool {
+        if (!doc.Selection().HasSelection()) {
+            return false;
+        }
+        SelectionMask before = doc.Selection();
+        doc.Selection().Clear();
+        SelectionMask after = doc.Selection();
+        history.Push(std::make_unique<SelectionChangeCommand>(
+            std::move(before), std::move(after), L"Deselect"));
+        return true;
+    };
+
+    // R2 #13: Empty selection guarded invert is a no-op; direct SelectionMask::Invert() stays pure
+    ASSERT_FALSE(rig.doc.Selection().HasSelection());
+    ASSERT_FALSE(guardedInvert(rig.doc, rig.history));
+    ASSERT_FALSE(rig.doc.Selection().HasSelection());
+    ASSERT_EQ(rig.history.UndoCount(), size_t(0));
+    ASSERT_FALSE(deselect(rig.doc, rig.history));
+    ASSERT_EQ(rig.history.UndoCount(), size_t(0));
+
+    {
+        SelectionMask pureMask(16, 16);
+        ASSERT_FALSE(pureMask.HasSelection());
+        pureMask.Invert();
+        ASSERT_TRUE(pureMask.HasSelection());
+        ASSERT_EQ(CountSelectedPixels(pureMask), size_t(256));
+    }
+
+    // Magic Wand selects 12x12 = 144 px block
+    MagicWandTool wand;
+    wand.SetTolerance(0);
+    wand.OnPointerDown(rig.ctx, PointerEvent{{12.0f, 12.0f}, 0});
+    ASSERT_TRUE(rig.doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(rig.doc.Selection()), size_t(144));
+    ASSERT_FALSE(rig.doc.Selection().ExtractBoundarySegments().empty());
+
+    // Guarded invert on non-empty selection succeeds -> 1024 - 144 = 880 px
+    ASSERT_TRUE(guardedInvert(rig.doc, rig.history));
+    ASSERT_EQ(CountSelectedPixels(rig.doc.Selection()), size_t(880));
+    ASSERT_EQ(rig.history.UndoCount(), size_t(2));
+
+    // R2 #7: Deselect clears selection and Marching Ants boundary segments, Undo restores, Redo re-clears
+    ASSERT_TRUE(deselect(rig.doc, rig.history));
+    ASSERT_FALSE(rig.doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(rig.doc.Selection()), size_t(0));
+    ASSERT_TRUE(rig.doc.Selection().ExtractBoundarySegments().empty());
+    ASSERT_EQ(rig.history.UndoCount(), size_t(3));
+
+    ASSERT_TRUE(rig.history.Undo(rig.doc));
+    ASSERT_TRUE(rig.doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(rig.doc.Selection()), size_t(880));
+    ASSERT_FALSE(rig.doc.Selection().ExtractBoundarySegments().empty());
+
+    ASSERT_TRUE(rig.history.Redo(rig.doc));
+    ASSERT_FALSE(rig.doc.Selection().HasSelection());
+    ASSERT_EQ(CountSelectedPixels(rig.doc.Selection()), size_t(0));
+    ASSERT_TRUE(rig.doc.Selection().ExtractBoundarySegments().empty());
 }
 
 int main() {

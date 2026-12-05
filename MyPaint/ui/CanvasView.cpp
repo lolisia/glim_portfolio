@@ -116,6 +116,9 @@ void CanvasView::BindDocument(core::Document* doc, core::HistoryManager* history
     m_bitmapDocW = 0;
     m_bitmapDocH = 0;
     m_canvasBitmap.Reset();
+    m_floatingBitmap.Reset();
+    m_cachedFloatingVersion = 0;
+    m_strokeStartedNotified = false;
     m_grabCutOverlayBitmap.Reset();
     m_grabCutBitmapW = 0;
     m_grabCutBitmapH = 0;
@@ -217,6 +220,17 @@ void CanvasView::InvalidateFullDocument()
     }
 }
 
+void CanvasView::InvalidateFullDocumentCompositeOnly()
+{
+    m_needFullUpload = true;
+    m_pendingDirtyDocRect = core::RectI{};
+    if (GetSafeHwnd())
+    {
+        Invalidate(FALSE);
+        FramePacePresent(false);
+    }
+}
+
 void CanvasView::RefreshSelectionOverlay()
 {
     if (m_doc && m_doc->Selection().HasSelection())
@@ -302,6 +316,42 @@ void CanvasView::SetZoom(float zoom, std::optional<core::PointF> screenFocus)
     {
         Invalidate(FALSE);
     }
+}
+
+void CanvasView::ZoomTo100()
+{
+    if (!GetSafeHwnd() || !m_doc || m_doc->Width() <= 0 || m_doc->Height() <= 0)
+    {
+        m_zoom = 1.0f;
+        m_panX = 0.0f;
+        m_panY = 0.0f;
+        m_pickerZoomTool.SetCurrentZoom(m_zoom);
+        return;
+    }
+    CRect rc;
+    GetClientRect(&rc);
+    const int rulerPx = RulerThicknessPx();
+    const float viewW = static_cast<float>((std::max)(1, rc.Width() - rulerPx));
+    const float viewH = static_cast<float>((std::max)(1, rc.Height() - rulerPx));
+    const float docW = static_cast<float>(m_doc->Width());
+    const float docH = static_cast<float>(m_doc->Height());
+
+    m_zoom = 1.0f;
+    m_panX = (viewW - docW) * 0.5f;
+    m_panY = (viewH - docH) * 0.5f;
+    m_initialFitPending = false;
+    m_pickerZoomTool.SetCurrentZoom(m_zoom);
+
+    if (m_textEdit.GetSafeHwnd())
+    {
+        PositionInlineTextEdit();
+        SyncInlineTextEditAppearance();
+    }
+    if (m_onViewportChanged)
+    {
+        m_onViewportChanged();
+    }
+    Invalidate(FALSE);
 }
 
 void CanvasView::ZoomToFit()
@@ -511,6 +561,7 @@ void CanvasView::CommitActiveTool()
     if (m_textTool.IsActive())
     {
         CommitInlineTextEdit();
+        m_strokeStartedNotified = false;
         return;
     }
     if (tools::ITool* t = ActiveTool())
@@ -521,6 +572,7 @@ void CanvasView::CommitActiveTool()
             Invalidate(FALSE);
         }
     }
+    m_strokeStartedNotified = false;
 }
 
 void CanvasView::CancelActiveTool()
@@ -528,6 +580,7 @@ void CanvasView::CancelActiveTool()
     if (m_textTool.IsActive())
     {
         CancelInlineTextEdit();
+        m_strokeStartedNotified = false;
         return;
     }
     if (tools::ITool* t = ActiveTool())
@@ -538,6 +591,7 @@ void CanvasView::CancelActiveTool()
             Invalidate(FALSE);
         }
     }
+    m_strokeStartedNotified = false;
 }
 
 bool CanvasView::DeleteActiveSelection()
@@ -603,6 +657,7 @@ void CanvasView::SyncInlineTextEditAppearance()
         DEFAULT_PITCH | FF_DONTCARE,
         m_textTool.FontFamily().c_str());
     m_textEdit.SetFont(&m_textEditFont);
+    ExpandInlineTextBoxToFitText();
     m_textEdit.Invalidate(FALSE);
 }
 
@@ -639,6 +694,7 @@ void CanvasView::SyncToolContext()
     m_toolCtx.doc = m_doc;
     m_toolCtx.history = m_history;
     m_toolCtx.textRasterizer = &m_textRasterizer;
+    m_toolCtx.deferComposite = true;
 
     m_toolCtx.onColorPicked = [this](core::ColorBGRA c, bool isPrimary) {
         if (isPrimary) m_toolCtx.primaryColor = c;
@@ -660,17 +716,33 @@ void CanvasView::SyncToolContext()
         {
             m_onSelectionChanged();
         }
-        if (m_onDocumentChanged)
+        if (m_onViewportChanged)
         {
-            m_onDocumentChanged();
+            m_onViewportChanged();
         }
     };
 
     m_toolCtx.onDocumentModified = [this](core::RectI dirtyDocRect) {
         InvalidateDocumentRect(dirtyDocRect);
-        if (m_onDocumentChanged)
+        tools::ITool* active = ActiveTool();
+        if (active && active->IsActive())
         {
-            m_onDocumentChanged();
+            if (!m_strokeStartedNotified)
+            {
+                m_strokeStartedNotified = true;
+                if (m_onStrokeStarted)
+                {
+                    m_onStrokeStarted();
+                }
+            }
+        }
+        else
+        {
+            m_strokeStartedNotified = false;
+            if (m_onDocumentChanged)
+            {
+                m_onDocumentChanged();
+            }
         }
     };
 }
@@ -842,9 +914,14 @@ void CanvasView::OnLButtonUp(UINT /*nFlags*/, CPoint point)
     if (tools::ITool* t = ActiveTool())
     {
         t->OnPointerUp(m_toolCtx, MakePointerEvent(point, 0));
+        if (!t->IsActive())
+        {
+            m_strokeStartedNotified = false;
+        }
         if (m_activeToolId == tools::ToolId::Text && m_textTool.IsActive())
         {
             PositionInlineTextEdit();
+            ExpandInlineTextBoxToFitText();
             if (m_textEdit.GetSafeHwnd())
             {
                 m_textEdit.SetFocus();
@@ -916,6 +993,10 @@ void CanvasView::OnRButtonUp(UINT /*nFlags*/, CPoint point)
     if (tools::ITool* t = ActiveTool())
     {
         t->OnPointerUp(m_toolCtx, MakePointerEvent(point, 1));
+        if (!t->IsActive())
+        {
+            m_strokeStartedNotified = false;
+        }
         Invalidate(FALSE);
     }
 }
@@ -951,6 +1032,7 @@ void CanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
     if (m_panning)
     {
         UpdatePan(point);
+        FramePacePresent();
         return;
     }
 
@@ -977,19 +1059,36 @@ void CanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
         {
             PaintGrabCutStrokeSegment(m_grabCutLastDocPt, ev.docPos, m_grabCutErasing);
             m_grabCutLastDocPt = ev.docPos;
+            Invalidate(FALSE);
+            FramePacePresent();
         }
-        Invalidate(FALSE);
+        else
+        {
+            Invalidate(FALSE);
+        }
         return;
     }
 
     if (tools::ITool* t = ActiveTool())
     {
+        const bool wasActive = t->IsActive();
         t->OnPointerMove(m_toolCtx, ev);
+        const bool isActive = t->IsActive();
         if (m_activeToolId == tools::ToolId::Text && m_textTool.IsActive() && m_textEdit.GetSafeHwnd())
         {
             PositionInlineTextEdit();
         }
-        Invalidate(FALSE);
+        if (wasActive || isActive)
+        {
+            Invalidate(FALSE);
+            FramePacePresent();
+        }
+        else if (m_activeToolId == tools::ToolId::Brush ||
+                 m_activeToolId == tools::ToolId::Pencil ||
+                 m_activeToolId == tools::ToolId::Eraser)
+        {
+            Invalidate(FALSE);
+        }
     }
 }
 
@@ -1138,6 +1237,7 @@ void CanvasView::OnTextEditChanged()
     CString txt;
     m_textEdit.GetWindowTextW(txt);
     m_textTool.SetText(NormalizeCrLfToLf(txt));
+    ExpandInlineTextBoxToFitText();
 }
 
 HBRUSH CanvasView::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
@@ -1188,6 +1288,79 @@ void CanvasView::PositionInlineTextEdit()
     const int w = (std::max)(24, static_cast<int>(std::lround(br.x - tl.x)) - 2);
     const int h = (std::max)(20, static_cast<int>(std::lround(br.y - tl.y)) - 2);
     m_textEdit.MoveWindow(x, y, w, h);
+}
+
+void CanvasView::ExpandInlineTextBoxToFitText()
+{
+    if (!m_textEdit.GetSafeHwnd() || !m_textTool.IsActive() || !EnsureDeviceIndependentResources())
+    {
+        return;
+    }
+
+    core::RectI box = m_textTool.EditBox();
+    const float maxW = static_cast<float>((std::max)(32, box.w));
+    const float dipSize = (std::max)(4.0f, m_textTool.FontSizePt()) * (96.0f / 72.0f);
+    const wchar_t* family = m_textTool.FontFamily().empty() ? L"Segoe UI" : m_textTool.FontFamily().c_str();
+
+    CString txt;
+    m_textEdit.GetWindowTextW(txt);
+    std::wstring measureText = NormalizeCrLfToLf(txt);
+    if (measureText.empty())
+    {
+        measureText = L"Ag";
+    }
+
+    int32_t reqH = box.h;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> fmt;
+    if (SUCCEEDED(m_dwriteFactory->CreateTextFormat(
+        family,
+        nullptr,
+        m_textTool.Bold() ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+        m_textTool.Italic() ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        dipSize,
+        L"",
+        fmt.GetAddressOf())) && fmt)
+    {
+        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (SUCCEEDED(m_dwriteFactory->CreateTextLayout(
+            measureText.c_str(),
+            static_cast<UINT32>(measureText.size()),
+            fmt.Get(),
+            maxW,
+            8192.0f,
+            layout.GetAddressOf())) && layout)
+        {
+            DWRITE_TEXT_METRICS metrics{};
+            if (SUCCEEDED(layout->GetMetrics(&metrics)))
+            {
+                const float pad = (std::max)(6.0f, dipSize * 0.25f);
+                reqH = (std::max)(reqH, static_cast<int32_t>(std::ceil(metrics.height + pad)));
+            }
+        }
+    }
+
+    const int lineCount = (std::max)(1, m_textEdit.GetLineCount());
+    const int32_t editReqH = static_cast<int32_t>(std::ceil(static_cast<float>(lineCount) * dipSize * 1.35f + 6.0f));
+    reqH = (std::max)(reqH, editReqH);
+
+    if (reqH > box.h)
+    {
+        box.h = (std::min)(8192, reqH);
+        m_textTool.SetEditBox(box);
+        PositionInlineTextEdit();
+        const int firstVisible = m_textEdit.GetFirstVisibleLine();
+        if (firstVisible > 0)
+        {
+            m_textEdit.LineScroll(-firstVisible, 0);
+        }
+        m_textEdit.SendMessage(EM_SCROLLCARET, 0, 0);
+        if (GetSafeHwnd())
+        {
+            Invalidate(FALSE);
+        }
+    }
 }
 
 void CanvasView::CommitInlineTextEdit()
@@ -1380,7 +1553,7 @@ bool CanvasView::EnsureDeviceResources()
         rtProps.dpiY = 96.0f;
 
         const D2D1_HWND_RENDER_TARGET_PROPERTIES hwndProps =
-            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h));
+            D2D1::HwndRenderTargetProperties(m_hWnd, D2D1::SizeU(w, h), D2D1_PRESENT_OPTIONS_IMMEDIATELY);
 
         const HRESULT hr = m_d2dFactory->CreateHwndRenderTarget(
             rtProps,
@@ -1394,6 +1567,7 @@ bool CanvasView::EnsureDeviceResources()
         m_solidBrush.Reset();
         m_canvasBitmap.Reset();
         m_floatingBitmap.Reset();
+        m_cachedFloatingVersion = 0;
         m_grabCutOverlayBitmap.Reset();
         m_grabCutBitmapW = 0;
         m_grabCutBitmapH = 0;
@@ -1426,6 +1600,8 @@ void CanvasView::DiscardDeviceResources()
     m_grabCutBitmapH = 0;
     m_grabCutOverlayFullDirty = true;
     m_floatingBitmap.Reset();
+    m_cachedFloatingVersion = 0;
+    m_hasLastPresentTime = false;
     m_canvasBitmap.Reset();
     m_solidBrush.Reset();
     m_renderTarget.Reset();
@@ -1608,7 +1784,7 @@ void CanvasView::RenderScene(int clientW, int clientH)
     DrawGridlines(clientW, clientH, rulerPx);
     DrawGrabCutOverlay();
     DrawToolOverlay();
-    DrawSelectionMarchingAnts();
+    DrawSelectionMarchingAnts(clientW, clientH, rulerPx);
     DrawGrabCutProgressRing(clientW, clientH, rulerPx);
 
     m_renderTarget->PopAxisAlignedClip();
@@ -1728,16 +1904,56 @@ void CanvasView::DrawGridlines(int clientW, int clientH, int rulerPx)
     }
 }
 
-void CanvasView::DrawSelectionMarchingAnts()
+void CanvasView::FramePacePresent(bool checkMoveQueue)
+{
+    if (!GetSafeHwnd())
+    {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const bool elapsed = !m_hasLastPresentTime ||
+        (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastPresentTime).count() >= 8);
+    bool queueEmpty = false;
+    if (!elapsed && checkMoveQueue)
+    {
+        MSG peekMsg{};
+        queueEmpty = (::PeekMessageW(&peekMsg, m_hWnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE) == FALSE);
+    }
+    if (elapsed || queueEmpty)
+    {
+        m_lastPresentTime = now;
+        m_hasLastPresentTime = true;
+        UpdateWindow();
+    }
+}
+
+void CanvasView::DrawSelectionMarchingAnts(int clientW, int clientH, int rulerPx)
 {
     if (!m_doc || !m_doc->Selection().HasSelection() || m_marchingSegments.empty())
     {
         return;
     }
 
+    const core::PointF viewDocTL = ScreenToDoc(core::PointF{ static_cast<float>(rulerPx), static_cast<float>(rulerPx) });
+    const core::PointF viewDocBR = ScreenToDoc(core::PointF{ static_cast<float>(clientW), static_cast<float>(clientH) });
+    const float pad = 2.0f / (std::max)(kMinZoom, m_zoom);
+    const float minDocX = viewDocTL.x - pad;
+    const float minDocY = viewDocTL.y - pad;
+    const float maxDocX = viewDocBR.x + pad;
+    const float maxDocY = viewDocBR.y + pad;
+
     ID2D1StrokeStyle* dashStyle = m_antStrokeStyles[m_antPhase].Get();
     for (const core::SelectionMask::EdgeSegment& seg : m_marchingSegments)
     {
+        const float sx0 = static_cast<float>((std::min)(seg.x1, seg.x2));
+        const float sx1 = static_cast<float>((std::max)(seg.x1, seg.x2));
+        const float sy0 = static_cast<float>((std::min)(seg.y1, seg.y2));
+        const float sy1 = static_cast<float>((std::max)(seg.y1, seg.y2));
+        if (sx1 < minDocX || sx0 > maxDocX || sy1 < minDocY || sy0 > maxDocY)
+        {
+            continue;
+        }
+
         const core::PointF p1 = DocToScreen(core::PointF{ static_cast<float>(seg.x1), static_cast<float>(seg.y1) });
         const core::PointF p2 = DocToScreen(core::PointF{ static_cast<float>(seg.x2), static_cast<float>(seg.y2) });
         const D2D1_POINT_2F d1 = D2D1::Point2F(std::floor(p1.x) + 0.5f, std::floor(p1.y) + 0.5f);
@@ -1762,25 +1978,44 @@ void CanvasView::DrawToolOverlay()
     tools::OverlayDrawList overlay;
     tool->BuildOverlay(overlay);
 
-    // Floating selection preview bitmap
+    // Floating selection preview bitmap (cached by SelectTool::FloatingVersion)
     if (overlay.floatingRect.has_value() && overlay.floatingPreview && overlay.floatingPreview->IsValid())
     {
         const core::PixelBuffer& fb = *overlay.floatingPreview;
         const int32_t fw = fb.Width();
         const int32_t fh = fb.Height();
-        std::vector<uint8_t> premul(static_cast<size_t>(fw) * static_cast<size_t>(fh) * 4ULL, 0);
-        fb.ConvertToPremultiplied(core::RectI{ 0, 0, fw, fh }, premul.data(), fw * 4);
+        const uint64_t floatVer = m_selectTool.FloatingVersion();
+        const bool needRebuild = !m_floatingBitmap ||
+            m_cachedFloatingVersion != floatVer ||
+            static_cast<int32_t>(m_floatingBitmap->GetPixelSize().width) != fw ||
+            static_cast<int32_t>(m_floatingBitmap->GetPixelSize().height) != fh;
 
-        m_floatingBitmap.Reset();
-        const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-            96.0f, 96.0f);
-        if (SUCCEEDED(m_renderTarget->CreateBitmap(
-            D2D1::SizeU(static_cast<UINT32>(fw), static_cast<UINT32>(fh)),
-            premul.data(),
-            static_cast<UINT32>(fw * 4),
-            bmpProps,
-            m_floatingBitmap.GetAddressOf())) && m_floatingBitmap)
+        if (needRebuild)
+        {
+            const size_t needed = static_cast<size_t>(fw) * static_cast<size_t>(fh) * 4ULL;
+            m_floatingPremulScratch.resize(needed);
+            fb.ConvertToPremultiplied(core::RectI{ 0, 0, fw, fh }, m_floatingPremulScratch.data(), fw * 4);
+
+            m_floatingBitmap.Reset();
+            const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                96.0f, 96.0f);
+            if (SUCCEEDED(m_renderTarget->CreateBitmap(
+                D2D1::SizeU(static_cast<UINT32>(fw), static_cast<UINT32>(fh)),
+                m_floatingPremulScratch.data(),
+                static_cast<UINT32>(fw * 4),
+                bmpProps,
+                m_floatingBitmap.GetAddressOf())) && m_floatingBitmap)
+            {
+                m_cachedFloatingVersion = floatVer;
+            }
+            else
+            {
+                m_cachedFloatingVersion = 0;
+            }
+        }
+
+        if (m_floatingBitmap)
         {
             const core::PointF tl = DocToScreen(core::PointF{
                 static_cast<float>(overlay.floatingRect->x),
@@ -2209,11 +2444,11 @@ void CanvasView::SyncGrabCutOverlayBitmap()
         return;
     }
 
-    std::vector<uint8_t> premul(static_cast<size_t>(updateRc.w) * static_cast<size_t>(updateRc.h) * 4ULL, 0);
+    m_grabCutPremulScratch.resize(static_cast<size_t>(updateRc.w) * static_cast<size_t>(updateRc.h) * 4ULL);
     for (int32_t ry = 0; ry < updateRc.h; ++ry)
     {
         const int32_t y = updateRc.y + ry;
-        uint8_t* dstRow = premul.data() + static_cast<size_t>(ry) * static_cast<size_t>(updateRc.w) * 4ULL;
+        uint8_t* dstRow = m_grabCutPremulScratch.data() + static_cast<size_t>(ry) * static_cast<size_t>(updateRc.w) * 4ULL;
         for (int32_t rx = 0; rx < updateRc.w; ++rx)
         {
             const int32_t x = updateRc.x + rx;
@@ -2300,7 +2535,7 @@ void CanvasView::SyncGrabCutOverlayBitmap()
         static_cast<UINT32>(updateRc.Bottom()));
     m_grabCutOverlayBitmap->CopyFromMemory(
         &d2dRc,
-        premul.data(),
+        m_grabCutPremulScratch.data(),
         static_cast<UINT32>(updateRc.w * 4));
 
     m_grabCutOverlayFullDirty = false;

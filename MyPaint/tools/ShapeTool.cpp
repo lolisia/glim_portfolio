@@ -593,11 +593,10 @@ void ShapeTool::Commit(ToolContext& ctx) {
 
     ctx.doc->Composite(tightDirty);
     ctx.doc->SetModified(true);
+    ResetState();
     if (ctx.onDocumentModified) {
         ctx.onDocumentModified(tightDirty);
     }
-
-    ResetState();
 }
 
 void ShapeTool::Cancel(ToolContext& ctx) {

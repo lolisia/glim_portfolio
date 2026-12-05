@@ -21,6 +21,7 @@
 #include <wrl/client.h>
 
 #include <array>
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -41,6 +42,7 @@ public:
     void BindDocument(core::Document* doc, core::HistoryManager* history);
     void InvalidateDocumentRect(core::RectI docRect);
     void InvalidateFullDocument();
+    void InvalidateFullDocumentCompositeOnly();
     void RefreshSelectionOverlay();
 
     void SetThemeMode(ThemeMode mode);
@@ -51,6 +53,7 @@ public:
 
     void SetZoom(float zoom, std::optional<core::PointF> screenFocus = std::nullopt);
     float GetZoom() const noexcept { return m_zoom; }
+    void ZoomTo100();
     void ZoomToFit();
     void ResetZoomAndCenter();
 
@@ -104,6 +107,7 @@ public:
 
     // Callbacks
     void SetOnDocumentChanged(std::function<void()> cb) { m_onDocumentChanged = std::move(cb); }
+    void SetOnStrokeStarted(std::function<void()> cb) { m_onStrokeStarted = std::move(cb); }
     void SetOnViewportChanged(std::function<void()> cb) { m_onViewportChanged = std::move(cb); }
     void SetOnSelectionChanged(std::function<void()> cb) { m_onSelectionChanged = std::move(cb); }
     void SetOnCursorMoved(std::function<void(std::optional<core::PointI>)> cb) { m_onCursorMoved = std::move(cb); }
@@ -158,9 +162,10 @@ private:
     void DrawGridlines(int clientW, int clientH, int rulerPx);
     void DrawGrabCutOverlay();
     void DrawGrabCutProgressRing(int clientW, int clientH, int rulerPx);
-    void DrawSelectionMarchingAnts();
+    void DrawSelectionMarchingAnts(int clientW, int clientH, int rulerPx);
     void DrawToolOverlay();
     void DrawRulers(int clientW, int clientH, int rulerPx);
+    void FramePacePresent(bool checkMoveQueue = true);
 
     void PaintGrabCutDab(float docX, float docY, bool erase, core::RectI& outDirty);
     void PaintGrabCutStrokeSegment(core::PointF fromDoc, core::PointF toDoc, bool erase);
@@ -170,6 +175,7 @@ private:
 
     void BeginInlineTextEdit();
     void PositionInlineTextEdit();
+    void ExpandInlineTextBoxToFitText();
     void CommitInlineTextEdit();
     void CancelInlineTextEdit();
     void DestroyInlineTextEdit();
@@ -242,6 +248,12 @@ private:
     Microsoft::WRL::ComPtr<ID2D1BitmapBrush> m_checkerBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> m_solidBrush;
     bool m_checkerDirty = true;
+    uint64_t m_cachedFloatingVersion = 0;
+    std::vector<uint8_t> m_floatingPremulScratch;
+    std::vector<uint8_t> m_grabCutPremulScratch;
+    std::chrono::steady_clock::time_point m_lastPresentTime{};
+    bool m_hasLastPresentTime = false;
+    bool m_strokeStartedNotified = false;
 
     // GrabCut overlay & stroke state
     std::vector<vision::TrimapLabel>* m_grabCutTrimapPtr = nullptr;
@@ -263,6 +275,7 @@ private:
     int32_t m_grabCutBitmapH = 0;
 
     std::function<void()> m_onDocumentChanged;
+    std::function<void()> m_onStrokeStarted;
     std::function<void()> m_onViewportChanged;
     std::function<void()> m_onSelectionChanged;
     std::function<void(std::optional<core::PointI>)> m_onCursorMoved;
