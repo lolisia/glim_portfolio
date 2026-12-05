@@ -12,6 +12,7 @@
 #include "../tools/SelectTool.h"
 #include "../tools/ShapeTool.h"
 #include "../tools/TextTool.h"
+#include "../vision/GrabCutEngine.h"
 #include "TextRasterizerDWrite.h"
 #include "Theme.h"
 
@@ -75,6 +76,19 @@ public:
     tools::MagicWandTool& MagicWandTool() noexcept { return m_magicWandToolPtr ? *m_magicWandToolPtr : m_defaultMagicWandTool; }
     tools::ToolContext& ToolCtx() noexcept { return m_toolCtx; }
 
+    // GrabCut / Remove Background overlay & marker brush
+    void BindGrabCutBuffers(
+        std::vector<vision::TrimapLabel>* trimap,
+        const std::vector<uint8_t>* alphaMask,
+        int32_t docW,
+        int32_t docH);
+    void SetGrabCutMarkerOptions(bool isFg, int32_t markerSize);
+    bool GrabCutMarkerIsFg() const noexcept { return m_grabCutIsFg; }
+    int32_t GrabCutMarkerSize() const noexcept { return m_grabCutMarkerSize; }
+    void SetGrabCutBusy(bool busy, float progress);
+    void InvalidateGrabCutOverlay(std::optional<core::RectI> dirtyDocRect = std::nullopt);
+    void SetOnGrabCutStrokeFinished(std::function<void()> cb) { m_onGrabCutStrokeFinished = std::move(cb); }
+
     void SetColors(core::ColorBGRA primary, core::ColorBGRA secondary);
     core::ColorBGRA PrimaryColor() const noexcept { return m_toolCtx.primaryColor; }
     core::ColorBGRA SecondaryColor() const noexcept { return m_toolCtx.secondaryColor; }
@@ -134,15 +148,22 @@ private:
     void DiscardDeviceResources();
     bool EnsureCheckerBrush();
     bool EnsureRulerTextFormat();
+    bool EnsureProgressTextFormat();
     void SyncCanvasBitmap();
+    void SyncGrabCutOverlayBitmap();
 
     int RulerThicknessPx() const noexcept;
     void RenderScene(int clientW, int clientH);
     void DrawCheckerboardAndCanvas(int clientW, int clientH, int rulerPx);
     void DrawGridlines(int clientW, int clientH, int rulerPx);
+    void DrawGrabCutOverlay();
+    void DrawGrabCutProgressRing(int clientW, int clientH, int rulerPx);
     void DrawSelectionMarchingAnts();
     void DrawToolOverlay();
     void DrawRulers(int clientW, int clientH, int rulerPx);
+
+    void PaintGrabCutDab(float docX, float docY, bool erase, core::RectI& outDirty);
+    void PaintGrabCutStrokeSegment(core::PointF fromDoc, core::PointF toDoc, bool erase);
 
     tools::PointerEvent MakePointerEvent(CPoint pt, int32_t button) const noexcept;
     void SyncToolContext();
@@ -208,22 +229,45 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Factory> m_d2dFactory;
     Microsoft::WRL::ComPtr<IDWriteFactory> m_dwriteFactory;
     Microsoft::WRL::ComPtr<IDWriteTextFormat> m_rulerTextFormat;
+    Microsoft::WRL::ComPtr<IDWriteTextFormat> m_progressTextFormat;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> m_dashedStrokeStyle;
+    Microsoft::WRL::ComPtr<ID2D1StrokeStyle> m_progressArcStrokeStyle;
     std::array<Microsoft::WRL::ComPtr<ID2D1StrokeStyle>, 8> m_antStrokeStyles;
 
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> m_renderTarget;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> m_canvasBitmap;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> m_floatingBitmap;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> m_grabCutOverlayBitmap;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> m_checkerBitmap;
     Microsoft::WRL::ComPtr<ID2D1BitmapBrush> m_checkerBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> m_solidBrush;
     bool m_checkerDirty = true;
+
+    // GrabCut overlay & stroke state
+    std::vector<vision::TrimapLabel>* m_grabCutTrimapPtr = nullptr;
+    const std::vector<uint8_t>* m_grabCutAlphaPtr = nullptr;
+    int32_t m_grabCutBufW = 0;
+    int32_t m_grabCutBufH = 0;
+    bool m_grabCutIsFg = true;
+    int32_t m_grabCutMarkerSize = 16;
+    bool m_grabCutBusy = false;
+    float m_grabCutProgress = 0.0f;
+    bool m_grabCutPainting = false;
+    bool m_grabCutErasing = false;
+    core::PointF m_grabCutLastDocPt{};
+    core::PointF m_grabCutCursorDocPos{};
+    bool m_grabCutCursorVisible = false;
+    bool m_grabCutOverlayFullDirty = true;
+    core::RectI m_grabCutOverlayDirtyRect{};
+    int32_t m_grabCutBitmapW = 0;
+    int32_t m_grabCutBitmapH = 0;
 
     std::function<void()> m_onDocumentChanged;
     std::function<void()> m_onViewportChanged;
     std::function<void()> m_onSelectionChanged;
     std::function<void(std::optional<core::PointI>)> m_onCursorMoved;
     std::function<void(core::ColorBGRA, bool isPrimary)> m_onColorPicked;
+    std::function<void()> m_onGrabCutStrokeFinished;
 };
 
 } // namespace mypaint::ui

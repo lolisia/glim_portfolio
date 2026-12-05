@@ -42,7 +42,13 @@ enum class RibbonCommand : uint8_t {
     ResizeDialog,
     Zoom100,
     ZoomFit,
-    ToggleTheme
+    ToggleTheme,
+    GrabCutAuto,
+    GrabCutRefine,
+    GrabCutApply,
+    GrabCutExtract,
+    GrabCutToMask,
+    GrabCutCancelOrClear
 };
 
 class RibbonBar : public CWnd
@@ -78,6 +84,8 @@ public:
     void SyncPickerOptions(bool sampleAllLayers);
     void SyncSelectOptions(core::ResizeInterpolation interp);
     void SyncMagicWandOptions(const tools::MagicWandOptions& opts);
+    void SyncGrabCutOptions(bool isFgBrush, int32_t markerSize);
+    void SetGrabCutState(bool busy, bool hasSession, bool hasResult, bool hasStrokes);
 
     // Callbacks
     std::function<void(RibbonCommand)> onCommand;
@@ -91,6 +99,8 @@ public:
     std::function<void(bool sampleAllLayers)> onPickerSampleAllChanged;
     std::function<void(core::ResizeInterpolation interp)> onSelectInterpChanged;
     std::function<void(const tools::MagicWandOptions& opts)> onMagicWandOptionsChanged;
+    std::function<void(bool isFgBrush)> onGrabCutBrushModeChanged;
+    std::function<void(int32_t markerSize)> onGrabCutMarkerSizeChanged;
     std::function<void(bool show)> onRulerToggled;
     std::function<void(bool show)> onGridToggled;
 
@@ -124,7 +134,9 @@ private:
         HueOrbitBtn,
         TextBoldBtn,
         TextItalicBtn,
-        TextUnderlineBtn
+        TextUnderlineBtn,
+        GrabCutFgBtn,
+        GrabCutBgBtn
     };
 
     struct ClickButton {
@@ -159,6 +171,8 @@ private:
     static constexpr UINT kCtrlWandSampleAll = 6120;
     static constexpr UINT kCtrlWandMetric = 6121;
     static constexpr UINT kCtrlWandMode = 6122;
+    static constexpr UINT kCtrlGrabCutBrushMode = 6123;
+    static constexpr UINT kCtrlGrabCutSizeSlider = 6124;
 
     bool EnsureDeviceIndependentResources();
     bool EnsureDeviceResources();
@@ -204,6 +218,12 @@ private:
     bool m_pickerSampleAll = true;
     core::ResizeInterpolation m_selectInterp = core::ResizeInterpolation::Bilinear;
     tools::MagicWandOptions m_wandOptions{};
+    bool m_grabCutIsFg = true;
+    int32_t m_grabCutMarkerSize = 16;
+    bool m_grabCutBusy = false;
+    bool m_grabCutHasSession = false;
+    bool m_grabCutHasResult = false;
+    bool m_grabCutHasStrokes = false;
 
     bool m_canUndo = false;
     bool m_canRedo = false;
@@ -247,6 +267,8 @@ private:
     controls::InkSwitch m_wandAllLayersSwitch;
     controls::SegmentedTabs m_wandMetricTabs;
     controls::SegmentedTabs m_wandModeTabs;
+    controls::SegmentedTabs m_grabCutBrushTabs;
+    controls::NotchSlider m_grabCutSizeSlider;
     controls::InkSwitch m_rulerSwitch;
     controls::InkSwitch m_gridSwitch;
 

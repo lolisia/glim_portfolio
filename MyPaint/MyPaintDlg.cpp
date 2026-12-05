@@ -373,6 +373,7 @@ BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_WM_CLOSE()
     ON_WM_DESTROY()
     ON_WM_SIZE()
+    ON_WM_TIMER()
     ON_MESSAGE(WM_DPICHANGED, &CMyPaintDlg::OnDpiChanged)
     ON_WM_DROPFILES()
     ON_COMMAND(ID_CMD_FILE_NEW, &CMyPaintDlg::OnCmdFileNew)
@@ -519,6 +520,7 @@ BOOL CMyPaintDlg::OnInitDialog()
     m_canvasView.BindDocument(&m_document, &m_history);
     m_canvasView.BindMagicWandTool(&m_magicWandTool);
     m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
+    m_ribbonBar.SyncGrabCutOptions(m_canvasView.GrabCutMarkerIsFg(), m_canvasView.GrabCutMarkerSize());
     m_layerPanel.BindDocument(&m_document, &m_history);
     m_canvasView.SetActiveTool(mypaint::tools::ToolId::Brush);
     m_canvasView.SetColors(
@@ -527,6 +529,7 @@ BOOL CMyPaintDlg::OnInitDialog()
     m_ribbonBar.SetColors(m_canvasView.PrimaryColor(), m_canvasView.SecondaryColor());
 
     WireUiCallbacks();
+    ResetGrabCutSession(false);
     UpdateLayout();
     UpdateDwmTheme();
     SyncAllUiFromDocument();
@@ -562,6 +565,12 @@ void CMyPaintDlg::WireUiCallbacks()
         case RC::Zoom100:       OnCmdViewZoom100(); break;
         case RC::ZoomFit:       OnCmdViewZoomFit(); break;
         case RC::ToggleTheme:   OnCmdViewTheme(); break;
+        case RC::GrabCutAuto:   StartGrabCut(false); break;
+        case RC::GrabCutRefine: StartGrabCut(true); break;
+        case RC::GrabCutApply:  OnCmdGrabCutApply(); break;
+        case RC::GrabCutExtract: OnCmdGrabCutExtract(); break;
+        case RC::GrabCutToMask: OnCmdGrabCutToMask(); break;
+        case RC::GrabCutCancelOrClear: OnCmdGrabCutCancelOrClear(); break;
         }
     };
 
@@ -619,6 +628,12 @@ void CMyPaintDlg::WireUiCallbacks()
         {
             m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
         }
+        else if (id == mypaint::tools::ToolId::GrabCutMarker)
+        {
+            EnsureGrabCutSessionMatchesDoc();
+            m_ribbonBar.SyncGrabCutOptions(m_canvasView.GrabCutMarkerIsFg(), m_canvasView.GrabCutMarkerSize());
+            SyncGrabCutUiState();
+        }
     };
 
     m_ribbonBar.onShapeKindSelected = [this](mypaint::tools::ShapeKind kind) {
@@ -670,6 +685,18 @@ void CMyPaintDlg::WireUiCallbacks()
     m_ribbonBar.onMagicWandOptionsChanged = [this](const mypaint::tools::MagicWandOptions& opts) {
         m_magicWandTool.SetOptions(opts);
     };
+
+    m_ribbonBar.onGrabCutBrushModeChanged = [this](bool isFgBrush) {
+        m_canvasView.SetGrabCutMarkerOptions(isFgBrush, m_canvasView.GrabCutMarkerSize());
+    };
+
+    m_ribbonBar.onGrabCutMarkerSizeChanged = [this](int32_t markerSize) {
+        m_canvasView.SetGrabCutMarkerOptions(m_canvasView.GrabCutMarkerIsFg(), markerSize);
+    };
+
+    m_canvasView.SetOnGrabCutStrokeFinished([this]() {
+        SyncGrabCutUiState();
+    });
 
     m_ribbonBar.onRulerToggled = [this](bool show) {
         m_canvasView.SetShowRulers(show);
@@ -755,7 +782,52 @@ void CMyPaintDlg::OnClose()
 
 void CMyPaintDlg::OnDestroy()
 {
+    if (m_grabCutTimerRunning && m_hWnd)
+    {
+        KillTimer(kRemoveBgPollTimerId);
+        m_grabCutTimerRunning = false;
+    }
+    m_removeBgWorker.Cancel();
+    m_removeBgWorker.Wait();
     CDialog::OnDestroy();
+}
+
+void CMyPaintDlg::OnTimer(UINT_PTR nIDEvent)
+{
+    if (nIDEvent == kRemoveBgPollTimerId)
+    {
+        if (m_removeBgWorker.IsRunning())
+        {
+            m_canvasView.SetGrabCutBusy(true, m_removeBgWorker.Progress());
+        }
+        else
+        {
+            if (m_grabCutTimerRunning && m_hWnd)
+            {
+                KillTimer(kRemoveBgPollTimerId);
+                m_grabCutTimerRunning = false;
+            }
+            m_canvasView.SetGrabCutBusy(false, 0.0f);
+
+            mypaint::vision::GrabCutResult res;
+            mypaint::vision::GrabCutSessionState newState;
+            if (m_removeBgWorker.TakeResult(res, newState))
+            {
+                const size_t expectedSize =
+                    static_cast<size_t>((std::max)(0, m_document.Width())) *
+                    static_cast<size_t>((std::max)(0, m_document.Height()));
+                if (res.success && !res.cancelled && res.alphaMask.size() == expectedSize)
+                {
+                    m_grabCutState = std::move(newState);
+                    m_grabCutAlpha = std::move(res.alphaMask);
+                    m_canvasView.InvalidateGrabCutOverlay();
+                }
+            }
+            SyncGrabCutUiState();
+        }
+        return;
+    }
+    CDialog::OnTimer(nIDEvent);
 }
 
 void CMyPaintDlg::OnSize(UINT nType, int cx, int cy)
@@ -830,6 +902,7 @@ void CMyPaintDlg::OnCmdFileNew()
     m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
     m_layerPanel.BindDocument(&m_document, &m_history);
     m_canvasView.ResetZoomAndCenter();
+    ResetGrabCutSession(true);
     SyncAllUiFromDocument();
 }
 
@@ -874,6 +947,7 @@ void CMyPaintDlg::OnCmdEditUndo()
     m_canvasView.CancelActiveTool();
     if (m_history.Undo(m_document))
     {
+        EnsureGrabCutSessionMatchesDoc();
         m_canvasView.InvalidateFullDocument();
         SyncAllUiFromDocument();
     }
@@ -884,6 +958,7 @@ void CMyPaintDlg::OnCmdEditRedo()
     m_canvasView.CancelActiveTool();
     if (m_history.Redo(m_document))
     {
+        EnsureGrabCutSessionMatchesDoc();
         m_canvasView.InvalidateFullDocument();
         SyncAllUiFromDocument();
     }
@@ -1077,6 +1152,7 @@ void CMyPaintDlg::OnCmdCropToSelection()
     m_history.Push(std::make_unique<mypaint::core::DocumentSnapshotCommand>(
         std::move(before), std::move(after), L"Crop to Selection"));
     m_document.SetModified(true);
+    ResetGrabCutSession(true);
     m_canvasView.InvalidateFullDocument();
     m_canvasView.ZoomToFit();
     SyncAllUiFromDocument();
@@ -1103,6 +1179,7 @@ void CMyPaintDlg::OnCmdTransform(mypaint::ui::RibbonCommand cmd)
     m_history.Push(std::make_unique<mypaint::core::DocumentSnapshotCommand>(
         std::move(before), std::move(after), desc));
     m_document.SetModified(true);
+    ResetGrabCutSession(true);
     m_canvasView.InvalidateFullDocument();
     SyncAllUiFromDocument();
 }
@@ -1141,6 +1218,7 @@ void CMyPaintDlg::OnCmdResizeDialog()
     m_history.Push(std::make_unique<mypaint::core::DocumentSnapshotCommand>(
         std::move(before), std::move(after), desc));
     m_document.SetModified(true);
+    ResetGrabCutSession(true);
     m_canvasView.InvalidateFullDocument();
     m_canvasView.ZoomToFit();
     SyncAllUiFromDocument();
@@ -1217,6 +1295,7 @@ bool CMyPaintDlg::OpenDocumentFromPath(const std::wstring& path)
     m_ribbonBar.SyncMagicWandOptions(m_magicWandTool.Options());
     m_layerPanel.BindDocument(&m_document, &m_history);
     m_canvasView.ZoomToFit();
+    ResetGrabCutSession(true);
     SyncAllUiFromDocument();
     return true;
 }
@@ -1363,4 +1442,208 @@ void CMyPaintDlg::UpdateWindowTitle()
         m_document.Height(),
         zoomPct);
     SetWindowTextW(buf);
+}
+
+bool CMyPaintDlg::HasGrabCutUserStrokes() const noexcept
+{
+    for (mypaint::vision::TrimapLabel lbl : m_grabCutTrimap)
+    {
+        if (lbl == mypaint::vision::TrimapLabel::GC_FGD ||
+            lbl == mypaint::vision::TrimapLabel::GC_BGD)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void CMyPaintDlg::SyncGrabCutUiState()
+{
+    m_ribbonBar.SetGrabCutState(
+        m_removeBgWorker.IsRunning(),
+        m_grabCutState.initialized,
+        !m_grabCutAlpha.empty(),
+        HasGrabCutUserStrokes());
+}
+
+void CMyPaintDlg::ResetGrabCutSession(bool cancelRunningWorker)
+{
+    if (m_grabCutTimerRunning && m_hWnd)
+    {
+        KillTimer(kRemoveBgPollTimerId);
+        m_grabCutTimerRunning = false;
+    }
+    if (cancelRunningWorker)
+    {
+        m_removeBgWorker.Cancel();
+        m_removeBgWorker.Wait();
+    }
+
+    m_grabCutState = mypaint::vision::GrabCutSessionState{};
+    m_grabCutSourceCopy = mypaint::core::PixelBuffer{};
+    m_grabCutAlpha.clear();
+
+    m_grabCutDocW = m_document.Width();
+    m_grabCutDocH = m_document.Height();
+    const size_t total =
+        static_cast<size_t>((std::max)(0, m_grabCutDocW)) *
+        static_cast<size_t>((std::max)(0, m_grabCutDocH));
+    m_grabCutTrimap.assign(total, mypaint::vision::TrimapLabel::GC_PR_BGD);
+
+    m_canvasView.BindGrabCutBuffers(&m_grabCutTrimap, &m_grabCutAlpha, m_grabCutDocW, m_grabCutDocH);
+    m_canvasView.SetGrabCutBusy(false, 0.0f);
+    m_canvasView.InvalidateGrabCutOverlay();
+    SyncGrabCutUiState();
+}
+
+void CMyPaintDlg::EnsureGrabCutSessionMatchesDoc()
+{
+    const int32_t docW = m_document.Width();
+    const int32_t docH = m_document.Height();
+    const size_t expected =
+        static_cast<size_t>((std::max)(0, docW)) *
+        static_cast<size_t>((std::max)(0, docH));
+    if (m_grabCutDocW != docW || m_grabCutDocH != docH || m_grabCutTrimap.size() != expected)
+    {
+        ResetGrabCutSession(true);
+    }
+}
+
+void CMyPaintDlg::StartGrabCut(bool refine)
+{
+    if (m_removeBgWorker.IsRunning())
+    {
+        return;
+    }
+    m_canvasView.CommitActiveTool();
+    EnsureGrabCutSessionMatchesDoc();
+
+    const int32_t w = m_document.Width();
+    const int32_t h = m_document.Height();
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+
+    const bool canRefine = refine &&
+        m_grabCutState.initialized &&
+        m_grabCutState.origW == w &&
+        m_grabCutState.origH == h &&
+        m_grabCutSourceCopy.IsValid() &&
+        m_grabCutSourceCopy.Width() == w &&
+        m_grabCutSourceCopy.Height() == h;
+
+    if (!canRefine)
+    {
+        const mypaint::core::RectI fullRect{ 0, 0, w, h };
+        if (const mypaint::core::Layer* active = m_document.ActiveLayer();
+            active && active->buffer.IsValid() &&
+            active->buffer.Width() == w && active->buffer.Height() == h)
+        {
+            m_grabCutSourceCopy = active->buffer.CopyRegion(fullRect);
+        }
+        else
+        {
+            m_document.Composite();
+            m_grabCutSourceCopy = m_document.CompositeBuffer().CopyRegion(fullRect);
+        }
+    }
+
+    if (!m_grabCutSourceCopy.IsValid())
+    {
+        return;
+    }
+
+    mypaint::vision::GrabCutParams params{};
+    if (canRefine)
+    {
+        params.mode = mypaint::vision::GrabCutInitMode::MaskRefinement;
+    }
+    else
+    {
+        m_grabCutState = mypaint::vision::GrabCutSessionState{};
+        if (m_document.Selection().HasSelection() && !m_document.Selection().Bounds().IsEmpty())
+        {
+            params.mode = mypaint::vision::GrabCutInitMode::UserRect;
+            params.roi = m_document.Selection().Bounds();
+        }
+        else
+        {
+            params.mode = mypaint::vision::GrabCutInitMode::AutoMarginRect;
+        }
+    }
+
+    std::vector<mypaint::vision::TrimapLabel> trimapCopy;
+    if (HasGrabCutUserStrokes())
+    {
+        trimapCopy = m_grabCutTrimap;
+    }
+
+    // Pass source buffer copy and session state by value for strict thread isolation.
+    if (m_removeBgWorker.StartAsync(
+        m_grabCutSourceCopy,
+        params,
+        m_grabCutState,
+        std::move(trimapCopy)))
+    {
+        if (m_hWnd)
+        {
+            SetTimer(kRemoveBgPollTimerId, 50, nullptr);
+            m_grabCutTimerRunning = true;
+        }
+        m_canvasView.SetGrabCutBusy(true, 0.0f);
+        SyncGrabCutUiState();
+    }
+}
+
+void CMyPaintDlg::OnCmdGrabCutApply()
+{
+    if (m_removeBgWorker.IsRunning() || m_grabCutAlpha.empty())
+    {
+        return;
+    }
+    if (mypaint::vision::RemoveBgWorker::ApplyAlphaToActiveLayer(m_document, m_history, m_grabCutAlpha))
+    {
+        ResetGrabCutSession(false);
+        m_canvasView.InvalidateFullDocument();
+        SyncAllUiFromDocument();
+    }
+}
+
+void CMyPaintDlg::OnCmdGrabCutExtract()
+{
+    if (m_removeBgWorker.IsRunning() || m_grabCutAlpha.empty())
+    {
+        return;
+    }
+    if (mypaint::vision::RemoveBgWorker::ExtractSubjectToNewLayer(m_document, m_history, m_grabCutAlpha))
+    {
+        ResetGrabCutSession(false);
+        m_canvasView.InvalidateFullDocument();
+        SyncAllUiFromDocument();
+    }
+}
+
+void CMyPaintDlg::OnCmdGrabCutToMask()
+{
+    if (m_removeBgWorker.IsRunning() || m_grabCutAlpha.empty())
+    {
+        return;
+    }
+    if (mypaint::vision::RemoveBgWorker::ConvertToSelectionMask(m_document, m_history, m_grabCutAlpha))
+    {
+        ResetGrabCutSession(false);
+        m_canvasView.RefreshSelectionOverlay();
+        SyncAllUiFromDocument();
+    }
+}
+
+void CMyPaintDlg::OnCmdGrabCutCancelOrClear()
+{
+    if (m_removeBgWorker.IsRunning())
+    {
+        m_removeBgWorker.Cancel();
+        return;
+    }
+    ResetGrabCutSession(false);
 }

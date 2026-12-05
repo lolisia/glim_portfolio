@@ -162,6 +162,8 @@ void RibbonBar::SetThemeMode(ThemeMode mode)
     if (m_wandAllLayersSwitch.GetSafeHwnd()) m_wandAllLayersSwitch.SetThemeMode(mode);
     if (m_wandMetricTabs.GetSafeHwnd()) m_wandMetricTabs.SetThemeMode(mode);
     if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.SetThemeMode(mode);
+    if (m_grabCutBrushTabs.GetSafeHwnd()) m_grabCutBrushTabs.SetThemeMode(mode);
+    if (m_grabCutSizeSlider.GetSafeHwnd()) m_grabCutSizeSlider.SetThemeMode(mode);
     if (m_rulerSwitch.GetSafeHwnd()) m_rulerSwitch.SetThemeMode(mode);
     if (m_gridSwitch.GetSafeHwnd()) m_gridSwitch.SetThemeMode(mode);
     m_hueOrbitPopup.SetThemeMode(mode);
@@ -198,6 +200,8 @@ void RibbonBar::OnDpiChanged(UINT dpi)
     if (m_wandAllLayersSwitch.GetSafeHwnd()) m_wandAllLayersSwitch.OnDpiChanged(m_dpi);
     if (m_wandMetricTabs.GetSafeHwnd()) m_wandMetricTabs.OnDpiChanged(m_dpi);
     if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.OnDpiChanged(m_dpi);
+    if (m_grabCutBrushTabs.GetSafeHwnd()) m_grabCutBrushTabs.OnDpiChanged(m_dpi);
+    if (m_grabCutSizeSlider.GetSafeHwnd()) m_grabCutSizeSlider.OnDpiChanged(m_dpi);
     if (m_rulerSwitch.GetSafeHwnd()) m_rulerSwitch.OnDpiChanged(m_dpi);
     if (m_gridSwitch.GetSafeHwnd()) m_gridSwitch.OnDpiChanged(m_dpi);
     m_hueOrbitPopup.OnDpiChanged(m_dpi);
@@ -514,6 +518,60 @@ void RibbonBar::SyncMagicWandOptions(const tools::MagicWandOptions& opts)
     m_suppressControlCallbacks = false;
 }
 
+void RibbonBar::SyncGrabCutOptions(bool isFgBrush, int32_t markerSize)
+{
+    m_grabCutIsFg = isFgBrush;
+    m_grabCutMarkerSize = (std::max)(4, (std::min)(48, markerSize));
+    m_suppressControlCallbacks = true;
+    if (m_grabCutBrushTabs.GetSafeHwnd())
+    {
+        m_grabCutBrushTabs.SetSelectedIndex(m_grabCutIsFg ? 0u : 1u, false, false);
+    }
+    if (m_grabCutSizeSlider.GetSafeHwnd())
+    {
+        m_grabCutSizeSlider.SetValue(static_cast<float>(m_grabCutMarkerSize), false);
+    }
+    m_suppressControlCallbacks = false;
+    if (GetSafeHwnd())
+    {
+        CRect rc;
+        GetClientRect(&rc);
+        RebuildLayout(rc.Width(), rc.Height());
+        Invalidate(FALSE);
+    }
+}
+
+void RibbonBar::SetGrabCutState(bool busy, bool hasSession, bool hasResult, bool hasStrokes)
+{
+    if (m_grabCutBusy == busy &&
+        m_grabCutHasSession == hasSession &&
+        m_grabCutHasResult == hasResult &&
+        m_grabCutHasStrokes == hasStrokes)
+    {
+        return;
+    }
+    m_grabCutBusy = busy;
+    m_grabCutHasSession = hasSession;
+    m_grabCutHasResult = hasResult;
+    m_grabCutHasStrokes = hasStrokes;
+
+    if (m_grabCutBrushTabs.GetSafeHwnd())
+    {
+        m_grabCutBrushTabs.EnableWindow(!m_grabCutBusy);
+    }
+    if (m_grabCutSizeSlider.GetSafeHwnd())
+    {
+        m_grabCutSizeSlider.EnableWindow(!m_grabCutBusy);
+    }
+    if (GetSafeHwnd())
+    {
+        CRect rc;
+        GetClientRect(&rc);
+        RebuildLayout(rc.Width(), rc.Height());
+        Invalidate(FALSE);
+    }
+}
+
 int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
 {
     if (CWnd::OnCreate(lpCreateStruct) == -1)
@@ -795,6 +853,40 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
         if (onMagicWandOptionsChanged) onMagicWandOptionsChanged(m_wandOptions);
     });
 
+    // GrabCut / Remove Background Options
+    m_grabCutBrushTabs.CreateControl(this, emptyRc, kCtrlGrabCutBrushMode);
+    m_grabCutBrushTabs.SetItems({ L"FG Brush", L"BG Brush" });
+    m_grabCutBrushTabs.SetSelectedIndex(m_grabCutIsFg ? 0u : 1u, false, false);
+    m_grabCutBrushTabs.SetThemeMode(m_theme.Mode());
+    m_grabCutBrushTabs.SetOnChanged([this](size_t idx) {
+        if (m_suppressControlCallbacks || m_grabCutBusy) return;
+        m_grabCutIsFg = (idx == 0);
+        if (onGrabCutBrushModeChanged) onGrabCutBrushModeChanged(m_grabCutIsFg);
+        if (GetSafeHwnd())
+        {
+            CRect rc;
+            GetClientRect(&rc);
+            RebuildLayout(rc.Width(), rc.Height());
+            Invalidate(FALSE);
+        }
+    });
+
+    m_grabCutSizeSlider.CreateControl(this, emptyRc, kCtrlGrabCutSizeSlider, L"Marker");
+    m_grabCutSizeSlider.SetRange(4.0f, 48.0f, 1.0f);
+    m_grabCutSizeSlider.SetNotches({ 4.0f, 8.0f, 12.0f, 16.0f, 24.0f, 32.0f, 48.0f }, 1.5f);
+    m_grabCutSizeSlider.SetValueFormatter([](float v) -> std::wstring {
+        wchar_t buf[16]{};
+        std::swprintf(buf, 16, L"%dpx", static_cast<int>(std::lround(v)));
+        return buf;
+    });
+    m_grabCutSizeSlider.SetValue(static_cast<float>(m_grabCutMarkerSize), false);
+    m_grabCutSizeSlider.SetThemeMode(m_theme.Mode());
+    m_grabCutSizeSlider.SetOnChanged([this](float v, bool /*isFinalRelease*/) {
+        if (m_suppressControlCallbacks || m_grabCutBusy) return;
+        m_grabCutMarkerSize = (std::max)(4, (std::min)(48, static_cast<int32_t>(std::lround(v))));
+        if (onGrabCutMarkerSizeChanged) onGrabCutMarkerSizeChanged(m_grabCutMarkerSize);
+    });
+
     // View Toggles: Ruler & Gridlines
     m_rulerSwitch.CreateControl(this, emptyRc, kCtrlRulerSwitch, L"Ruler");
     m_rulerSwitch.SetChecked(true, false, false);
@@ -1066,7 +1158,7 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         { tools::ToolId::SelectRect,    IDB_ICON_SELECT_RECT,   true },
         { tools::ToolId::SelectLasso,   IDB_ICON_SELECT_LASSO,  true },
         { tools::ToolId::MagicWand,     IDB_ICON_MAGIC_WAND,    true },
-        { tools::ToolId::GrabCutMarker, IDB_ICON_REMOVE_BG,     false }  // Phase 4
+        { tools::ToolId::GrabCutMarker, IDB_ICON_REMOVE_BG,     true }
     };
     const float toolW = 26.0f * scale;
     for (const ToolSlot& ts : kTools)
@@ -1083,25 +1175,25 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         x += toolW + 2.0f * scale;
     }
 
-    // Phase 4 FG / BG marker stub slots (disabled until Phase 4)
+    // GrabCut FG (#16A34A) / BG (#DC2626) marker quick-toggle buttons
     m_buttons.push_back(ClickButton{
-        HitKind::ToolBtn,
-        101,
+        HitKind::GrabCutFgBtn,
+        0,
         D2D1::RectF(x, r1Y, x + toolW, r1Y + r1H),
         IDB_ICON_FG_MARKER,
         L"",
-        false,
-        false
+        !m_grabCutBusy,
+        (m_activeTool == tools::ToolId::GrabCutMarker) && m_grabCutIsFg
     });
     x += toolW + 2.0f * scale;
     m_buttons.push_back(ClickButton{
-        HitKind::ToolBtn,
-        102,
+        HitKind::GrabCutBgBtn,
+        0,
         D2D1::RectF(x, r1Y, x + toolW, r1Y + r1H),
         IDB_ICON_BG_MARKER,
         L"",
-        false,
-        false
+        !m_grabCutBusy,
+        (m_activeTool == tools::ToolId::GrabCutMarker) && !m_grabCutIsFg
     });
     x += toolW + 4.0f * scale;
 
@@ -1401,6 +1493,41 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
         lx += metricW + gap;
         if (m_wandModeTabs.GetSafeHwnd()) m_wandModeTabs.MoveWindow(lx, swCtrlY, modeW, swCtrlH);
     }
+    else if (m_activeTool == tools::ToolId::GrabCutMarker)
+    {
+        float fx = static_cast<float>(lx);
+        auto addGcBtn = [&](RibbonCommand cmd, const wchar_t* lbl, float wDip, bool enabled) {
+            const float bw = wDip * scale;
+            m_buttons.push_back(ClickButton{
+                HitKind::CommandBtn, static_cast<int>(cmd),
+                D2D1::RectF(fx, static_cast<float>(r2BtnTop), fx + bw, static_cast<float>(r2BtnTop + r2BtnH)),
+                0, lbl, enabled, false
+            });
+            fx += bw + 3.0f * scale;
+        };
+
+        addGcBtn(RibbonCommand::GrabCutAuto, L"Auto", 42.0f, !m_grabCutBusy);
+
+        const int tabsW = LayoutMetrics::ScaleDip(124, m_dpi);
+        const int szW = LayoutMetrics::ScaleDip(132, m_dpi);
+        const int gap = LayoutMetrics::ScaleDip(4, m_dpi);
+        int cxCtrl = static_cast<int>(std::lround(fx)) + LayoutMetrics::ScaleDip(2, m_dpi);
+        if (m_grabCutBrushTabs.GetSafeHwnd()) m_grabCutBrushTabs.MoveWindow(cxCtrl, swCtrlY, tabsW, swCtrlH);
+        cxCtrl += tabsW + gap;
+        if (m_grabCutSizeSlider.GetSafeHwnd()) m_grabCutSizeSlider.MoveWindow(cxCtrl, swCtrlY, szW, swCtrlH);
+        cxCtrl += szW + gap;
+        fx = static_cast<float>(cxCtrl);
+
+        addGcBtn(RibbonCommand::GrabCutRefine, L"Refine", 48.0f, !m_grabCutBusy && (m_grabCutHasSession || m_grabCutHasStrokes));
+        addGcBtn(RibbonCommand::GrabCutApply, L"Apply", 44.0f, !m_grabCutBusy && m_grabCutHasResult);
+        addGcBtn(RibbonCommand::GrabCutExtract, L"Extract", 50.0f, !m_grabCutBusy && m_grabCutHasResult);
+        addGcBtn(RibbonCommand::GrabCutToMask, L"To Mask", 56.0f, !m_grabCutBusy && m_grabCutHasResult);
+        addGcBtn(
+            RibbonCommand::GrabCutCancelOrClear,
+            m_grabCutBusy ? L"Cancel" : L"Clear",
+            48.0f,
+            m_grabCutBusy || m_grabCutHasResult || m_grabCutHasSession || m_grabCutHasStrokes);
+    }
 
     UpdateContextControlVisibility();
 }
@@ -1423,6 +1550,7 @@ void RibbonBar::UpdateContextControlVisibility()
     const bool isPicker = (m_activeTool == tools::ToolId::Picker);
     const bool isSelect = (m_activeTool == tools::ToolId::SelectRect || m_activeTool == tools::ToolId::SelectLasso);
     const bool isWand = (m_activeTool == tools::ToolId::MagicWand);
+    const bool isGrabCut = (m_activeTool == tools::ToolId::GrabCutMarker);
 
     show(m_brushStyleTabs, isBrush);
     show(m_sizeSlider, isBrush || isPencil || isEraser);
@@ -1444,6 +1572,8 @@ void RibbonBar::UpdateContextControlVisibility()
     show(m_wandAllLayersSwitch, isWand);
     show(m_wandMetricTabs, isWand);
     show(m_wandModeTabs, isWand);
+    show(m_grabCutBrushTabs, isGrabCut);
+    show(m_grabCutSizeSlider, isGrabCut);
     show(m_rulerSwitch, true);
     show(m_gridSwitch, true);
 }
@@ -1569,6 +1699,34 @@ void RibbonBar::InvokeButton(const ClickButton& btn, bool rightClick)
             Invalidate(FALSE);
         }
         break;
+    case HitKind::GrabCutFgBtn:
+    case HitKind::GrabCutBgBtn: {
+        const bool isFg = (btn.kind == HitKind::GrabCutFgBtn);
+        m_grabCutIsFg = isFg;
+        m_suppressControlCallbacks = true;
+        if (m_grabCutBrushTabs.GetSafeHwnd())
+        {
+            m_grabCutBrushTabs.SetSelectedIndex(isFg ? 0u : 1u, false, false);
+        }
+        m_suppressControlCallbacks = false;
+        const bool toolChanged = (m_activeTool != tools::ToolId::GrabCutMarker);
+        SetActiveTool(tools::ToolId::GrabCutMarker);
+        if (onGrabCutBrushModeChanged)
+        {
+            onGrabCutBrushModeChanged(isFg);
+        }
+        if (toolChanged && onToolSelected)
+        {
+            onToolSelected(tools::ToolId::GrabCutMarker);
+        }
+        {
+            CRect rc;
+            GetClientRect(&rc);
+            RebuildLayout(rc.Width(), rc.Height());
+            Invalidate(FALSE);
+        }
+        break;
+    }
     case HitKind::None:
     default:
         break;
@@ -1627,7 +1785,16 @@ void RibbonBar::EnsureIconsLoaded()
     {
         if (m_iconCache.find(id) == m_iconCache.end())
         {
-            auto bmp = LoadTintedIconBitmap(m_renderTarget.Get(), id, targetRgb);
+            uint32_t tintRgb = targetRgb;
+            if (id == IDB_ICON_FG_MARKER)
+            {
+                tintRgb = m_theme.Palette().fgMarkerGreen;
+            }
+            else if (id == IDB_ICON_BG_MARKER)
+            {
+                tintRgb = m_theme.Palette().bgMarkerRed;
+            }
+            auto bmp = LoadTintedIconBitmap(m_renderTarget.Get(), id, tintRgb);
             if (bmp)
             {
                 m_iconCache.emplace(id, std::move(bmp));
@@ -1918,9 +2085,12 @@ void RibbonBar::Render(int clientW, int clientH)
         const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(btn.rect, 4.0f * scale, 4.0f * scale);
         if (btn.active)
         {
-            m_brush->SetColor(Theme::ToD2DColorF(pal.accentCobalt, 0.14f));
+            uint32_t activeColor = pal.accentCobalt;
+            if (btn.kind == HitKind::GrabCutFgBtn) activeColor = pal.fgMarkerGreen;
+            else if (btn.kind == HitKind::GrabCutBgBtn) activeColor = pal.bgMarkerRed;
+            m_brush->SetColor(Theme::ToD2DColorF(activeColor, 0.16f));
             m_renderTarget->FillRoundedRectangle(rr, m_brush.Get());
-            m_brush->SetColor(Theme::ToD2DColorF(pal.accentCobalt));
+            m_brush->SetColor(Theme::ToD2DColorF(activeColor));
             m_renderTarget->DrawRoundedRectangle(rr, m_brush.Get(), 1.2f);
         }
         else if (btn.enabled && (isHover || isPress))
