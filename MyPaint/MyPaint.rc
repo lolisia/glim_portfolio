@@ -46,6 +46,37 @@ END
 
 #endif
 
+IDI_MYPAINT             ICON                    "res\\MyPaint.ico"
+
+IDB_ICON_NEW            RCDATA                  "res\\icons\\icon_new.png"
+IDB_ICON_OPEN           RCDATA                  "res\\icons\\icon_open.png"
+IDB_ICON_SAVE           RCDATA                  "res\\icons\\icon_save.png"
+IDB_ICON_UNDO           RCDATA                  "res\\icons\\icon_undo.png"
+IDB_ICON_REDO           RCDATA                  "res\\icons\\icon_redo.png"
+IDB_ICON_THEME_TOGGLE   RCDATA                  "res\\icons\\icon_theme_toggle.png"
+IDB_ICON_PENCIL         RCDATA                  "res\\icons\\icon_pencil.png"
+IDB_ICON_BRUSH          RCDATA                  "res\\icons\\icon_brush.png"
+IDB_ICON_ERASER         RCDATA                  "res\\icons\\icon_eraser.png"
+IDB_ICON_FILL           RCDATA                  "res\\icons\\icon_fill.png"
+IDB_ICON_PICKER         RCDATA                  "res\\icons\\icon_picker.png"
+IDB_ICON_ZOOM           RCDATA                  "res\\icons\\icon_zoom.png"
+IDB_ICON_TEXT           RCDATA                  "res\\icons\\icon_text.png"
+IDB_ICON_SELECT_RECT    RCDATA                  "res\\icons\\icon_select_rect.png"
+IDB_ICON_SELECT_LASSO   RCDATA                  "res\\icons\\icon_select_lasso.png"
+IDB_ICON_MAGIC_WAND     RCDATA                  "res\\icons\\icon_magic_wand.png"
+IDB_ICON_REMOVE_BG      RCDATA                  "res\\icons\\icon_remove_bg.png"
+IDB_ICON_FG_MARKER      RCDATA                  "res\\icons\\icon_fg_marker.png"
+IDB_ICON_BG_MARKER      RCDATA                  "res\\icons\\icon_bg_marker.png"
+IDB_ICON_SHAPE_LINE     RCDATA                  "res\\icons\\icon_shape_line.png"
+IDB_ICON_SHAPE_CURVE    RCDATA                  "res\\icons\\icon_shape_curve.png"
+IDB_ICON_SHAPE_RECT     RCDATA                  "res\\icons\\icon_shape_rect.png"
+IDB_ICON_SHAPE_ELLIPSE  RCDATA                  "res\\icons\\icon_shape_ellipse.png"
+IDB_ICON_SHAPE_POLYGON  RCDATA                  "res\\icons\\icon_shape_polygon.png"
+IDB_ICON_LAYER_ADD      RCDATA                  "res\\icons\\icon_layer_add.png"
+IDB_ICON_LAYER_DELETE   RCDATA                  "res\\icons\\icon_layer_delete.png"
+IDB_ICON_LAYER_MERGE    RCDATA                  "res\\icons\\icon_layer_merge.png"
+IDB_ICON_EYE            RCDATA                  "res\\icons\\icon_eye.png"
+
 IDD_MYPAINT_DIALOG DIALOGEX 0, 0, 640, 420
 STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
 EXSTYLE WS_EX_APPWINDOW
