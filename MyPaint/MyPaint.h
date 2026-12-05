@@ -12,8 +12,12 @@ public:
     CMyPaintApp();
 
     BOOL InitInstance() override;
+    int ExitInstance() override;
 
     DECLARE_MESSAGE_MAP()
+
+private:
+    bool m_comInitialized = false;
 };
 
 extern CMyPaintApp theApp;
