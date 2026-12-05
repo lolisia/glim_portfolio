@@ -2,6 +2,7 @@
 
 #include "core/Document.h"
 #include "core/HistoryManager.h"
+#include "tools/MagicWandTool.h"
 #include "ui/CanvasView.h"
 #include "ui/LayerPanel.h"
 #include "ui/RibbonBar.h"
@@ -62,6 +63,7 @@ private:
     void OnCmdTransform(mypaint::ui::RibbonCommand cmd);
     void OnCmdResizeDialog();
     void OnCmdSwapColors();
+    void SelectActiveTool(mypaint::tools::ToolId id);
 
     void WireUiCallbacks();
     void SyncAllUiFromDocument();
@@ -76,6 +78,7 @@ private:
 
     mypaint::core::Document m_document;
     mypaint::core::HistoryManager m_history;
+    mypaint::tools::MagicWandTool m_magicWandTool;
 
     mypaint::ui::RibbonBar m_ribbonBar;
     mypaint::ui::LayerPanel m_layerPanel;

@@ -7,6 +7,7 @@
 #include "../tools/BrushTool.h"
 #include "../tools/FillTool.h"
 #include "../tools/ITool.h"
+#include "../tools/MagicWandTool.h"
 #include "../tools/PickerZoomTool.h"
 #include "../tools/SelectTool.h"
 #include "../tools/ShapeTool.h"
@@ -70,6 +71,8 @@ public:
     tools::TextTool& TextTool() noexcept { return m_textTool; }
     tools::SelectTool& SelectTool() noexcept { return m_selectTool; }
     tools::PickerZoomTool& PickerZoomTool() noexcept { return m_pickerZoomTool; }
+    void BindMagicWandTool(tools::MagicWandTool* tool) noexcept { m_magicWandToolPtr = tool; }
+    tools::MagicWandTool& MagicWandTool() noexcept { return m_magicWandToolPtr ? *m_magicWandToolPtr : m_defaultMagicWandTool; }
     tools::ToolContext& ToolCtx() noexcept { return m_toolCtx; }
 
     void SetColors(core::ColorBGRA primary, core::ColorBGRA secondary);
@@ -188,6 +191,8 @@ private:
     tools::TextTool m_textTool;
     tools::SelectTool m_selectTool{tools::ToolId::SelectRect};
     tools::PickerZoomTool m_pickerZoomTool{tools::ToolId::Picker};
+    tools::MagicWandTool m_defaultMagicWandTool;
+    tools::MagicWandTool* m_magicWandToolPtr = nullptr;
     tools::ToolContext m_toolCtx;
 
     // Inline CEdit for TextTool

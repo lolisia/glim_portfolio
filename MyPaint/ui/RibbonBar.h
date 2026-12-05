@@ -2,6 +2,7 @@
 
 #include "../core/Types.h"
 #include "../tools/ITool.h"
+#include "../tools/MagicWandTool.h"
 #include "Theme.h"
 #include "controls/DetentDial.h"
 #include "controls/HueOrbit.h"
@@ -76,6 +77,7 @@ public:
     void SyncTextOptions(const std::wstring& fontFamily, float sizePt, bool bold, bool italic, bool underline);
     void SyncPickerOptions(bool sampleAllLayers);
     void SyncSelectOptions(core::ResizeInterpolation interp);
+    void SyncMagicWandOptions(const tools::MagicWandOptions& opts);
 
     // Callbacks
     std::function<void(RibbonCommand)> onCommand;
@@ -88,6 +90,7 @@ public:
     std::function<void(const std::wstring& family, float sizePt, bool bold, bool italic, bool underline)> onTextOptionsChanged;
     std::function<void(bool sampleAllLayers)> onPickerSampleAllChanged;
     std::function<void(core::ResizeInterpolation interp)> onSelectInterpChanged;
+    std::function<void(const tools::MagicWandOptions& opts)> onMagicWandOptionsChanged;
     std::function<void(bool show)> onRulerToggled;
     std::function<void(bool show)> onGridToggled;
 
@@ -150,6 +153,12 @@ private:
     static constexpr UINT kCtrlSelectInterp = 6114;
     static constexpr UINT kCtrlRulerSwitch = 6115;
     static constexpr UINT kCtrlGridSwitch = 6116;
+    static constexpr UINT kCtrlWandTolSlider = 6117;
+    static constexpr UINT kCtrlWandFeatherSlider = 6118;
+    static constexpr UINT kCtrlWandContiguous = 6119;
+    static constexpr UINT kCtrlWandSampleAll = 6120;
+    static constexpr UINT kCtrlWandMetric = 6121;
+    static constexpr UINT kCtrlWandMode = 6122;
 
     bool EnsureDeviceIndependentResources();
     bool EnsureDeviceResources();
@@ -194,6 +203,7 @@ private:
     bool m_textUnderline = false;
     bool m_pickerSampleAll = true;
     core::ResizeInterpolation m_selectInterp = core::ResizeInterpolation::Bilinear;
+    tools::MagicWandOptions m_wandOptions{};
 
     bool m_canUndo = false;
     bool m_canRedo = false;
@@ -231,6 +241,12 @@ private:
     controls::NotchSlider m_textSizeSlider;
     controls::InkSwitch m_pickerAllSwitch;
     controls::SegmentedTabs m_selectInterpTabs;
+    controls::NotchSlider m_wandTolSlider;
+    controls::NotchSlider m_wandFeatherSlider;
+    controls::InkSwitch m_wandContigSwitch;
+    controls::InkSwitch m_wandAllLayersSwitch;
+    controls::SegmentedTabs m_wandMetricTabs;
+    controls::SegmentedTabs m_wandModeTabs;
     controls::InkSwitch m_rulerSwitch;
     controls::InkSwitch m_gridSwitch;
 
