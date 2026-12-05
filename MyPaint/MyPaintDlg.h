@@ -3,6 +3,9 @@
 #include "core/Document.h"
 #include "core/HistoryManager.h"
 #include "ui/CanvasView.h"
+#include "ui/LayerPanel.h"
+#include "ui/RibbonBar.h"
+#include "ui/StatusBarEx.h"
 #include "ui/Theme.h"
 
 #include <string>
@@ -48,6 +51,20 @@ private:
     bool ConfirmDiscardOrSave();
     bool OpenDocumentFromPath(const std::wstring& path);
     bool SaveDocument(bool saveAs);
+
+    void OnCmdSelectAll();
+    void OnCmdSelectInvert();
+    void OnCmdEditCopy();
+    void OnCmdEditCut();
+    void OnCmdEditPaste();
+    void OnCmdDeleteSelection();
+    void OnCmdCropToSelection();
+    void OnCmdTransform(mypaint::ui::RibbonCommand cmd);
+    void OnCmdResizeDialog();
+    void OnCmdSwapColors();
+
+    void WireUiCallbacks();
+    void SyncAllUiFromDocument();
     void UpdateLayout();
     void UpdateDwmTheme();
     void UpdateWindowTitle();
@@ -59,7 +76,13 @@ private:
 
     mypaint::core::Document m_document;
     mypaint::core::HistoryManager m_history;
+
+    mypaint::ui::RibbonBar m_ribbonBar;
+    mypaint::ui::LayerPanel m_layerPanel;
+    mypaint::ui::StatusBarEx m_statusBar;
     mypaint::ui::CanvasView m_canvasView;
+
     mypaint::ui::ThemeMode m_themeMode = mypaint::ui::ThemeMode::Light;
     std::wstring m_currentFilePath;
+    int m_lastJpegQuality = 90;
 };
