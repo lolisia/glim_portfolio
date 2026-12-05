@@ -1,4 +1,4 @@
-#include "../pch.h"
+#include "pch.h"
 #include "CanvasView.h"
 #include "LayoutMetrics.h"
 
