@@ -127,9 +127,26 @@
     <ClInclude Include="core\PixelBuffer.h" />
     <ClInclude Include="core\SelectionMask.h" />
     <ClInclude Include="core\Types.h" />
+    <ClInclude Include="tools\BrushTool.h" />
+    <ClInclude Include="tools\FillTool.h" />
+    <ClInclude Include="tools\ITool.h" />
+    <ClInclude Include="tools\PickerZoomTool.h" />
+    <ClInclude Include="tools\SelectTool.h" />
+    <ClInclude Include="tools\ShapeTool.h" />
+    <ClInclude Include="tools\TextTool.h" />
     <ClInclude Include="ui\CanvasView.h" />
+    <ClInclude Include="ui\LayerPanel.h" />
     <ClInclude Include="ui\LayoutMetrics.h" />
+    <ClInclude Include="ui\RibbonBar.h" />
+    <ClInclude Include="ui\StatusBarEx.h" />
+    <ClInclude Include="ui\TextRasterizerDWrite.h" />
     <ClInclude Include="ui\Theme.h" />
+    <ClInclude Include="ui\controls\ControlMath.h" />
+    <ClInclude Include="ui\controls\DetentDial.h" />
+    <ClInclude Include="ui\controls\HueOrbit.h" />
+    <ClInclude Include="ui\controls\InkSwitch.h" />
+    <ClInclude Include="ui\controls\NotchSlider.h" />
+    <ClInclude Include="ui\controls\SegmentedTabs.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="MyPaint.cpp" />
@@ -162,18 +179,86 @@
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="tools\BrushTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="tools\FillTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="tools\PickerZoomTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="tools\SelectTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="tools\ShapeTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="tools\TextTool.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="ui\CanvasView.cpp" />
+    <ClCompile Include="ui\LayerPanel.cpp" />
     <ClCompile Include="ui\LayoutMetrics.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ui\RibbonBar.cpp" />
+    <ClCompile Include="ui\StatusBarEx.cpp" />
+    <ClCompile Include="ui\TextRasterizerDWrite.cpp" />
     <ClCompile Include="ui\Theme.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ui\controls\ControlMath.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ui\controls\DetentDial.cpp" />
+    <ClCompile Include="ui\controls\HueOrbit.cpp" />
+    <ClCompile Include="ui\controls\InkSwitch.cpp" />
+    <ClCompile Include="ui\controls\NotchSlider.cpp" />
+    <ClCompile Include="ui\controls\SegmentedTabs.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="MyPaint.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="res\MyPaint.ico" />
+    <Image Include="res\icons\icon_bg_marker.png" />
+    <Image Include="res\icons\icon_brush.png" />
+    <Image Include="res\icons\icon_eraser.png" />
+    <Image Include="res\icons\icon_eye.png" />
+    <Image Include="res\icons\icon_fg_marker.png" />
+    <Image Include="res\icons\icon_fill.png" />
+    <Image Include="res\icons\icon_layer_add.png" />
+    <Image Include="res\icons\icon_layer_delete.png" />
+    <Image Include="res\icons\icon_layer_merge.png" />
+    <Image Include="res\icons\icon_magic_wand.png" />
+    <Image Include="res\icons\icon_new.png" />
+    <Image Include="res\icons\icon_open.png" />
+    <Image Include="res\icons\icon_pencil.png" />
+    <Image Include="res\icons\icon_picker.png" />
+    <Image Include="res\icons\icon_redo.png" />
+    <Image Include="res\icons\icon_remove_bg.png" />
+    <Image Include="res\icons\icon_save.png" />
+    <Image Include="res\icons\icon_select_lasso.png" />
+    <Image Include="res\icons\icon_select_rect.png" />
+    <Image Include="res\icons\icon_shape_curve.png" />
+    <Image Include="res\icons\icon_shape_ellipse.png" />
+    <Image Include="res\icons\icon_shape_line.png" />
+    <Image Include="res\icons\icon_shape_polygon.png" />
+    <Image Include="res\icons\icon_shape_rect.png" />
+    <Image Include="res\icons\icon_text.png" />
+    <Image Include="res\icons\icon_theme_toggle.png" />
+    <Image Include="res\icons\icon_undo.png" />
+    <Image Include="res\icons\icon_zoom.png" />
   </ItemGroup>
   <ItemGroup>
     <None Include="res\MyPaint.rc2" />
