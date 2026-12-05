@@ -116,6 +116,71 @@ void CanvasView::BindDocument(core::Document* doc, core::HistoryManager* history
     m_bitmapDocW = 0;
     m_bitmapDocH = 0;
     m_canvasBitmap.Reset();
+    m_grabCutOverlayBitmap.Reset();
+    m_grabCutBitmapW = 0;
+    m_grabCutBitmapH = 0;
+    m_grabCutOverlayFullDirty = true;
+    m_grabCutOverlayDirtyRect = core::RectI{};
+    if (GetSafeHwnd())
+    {
+        Invalidate(FALSE);
+    }
+}
+
+void CanvasView::BindGrabCutBuffers(
+    std::vector<vision::TrimapLabel>* trimap,
+    const std::vector<uint8_t>* alphaMask,
+    int32_t docW,
+    int32_t docH)
+{
+    m_grabCutTrimapPtr = trimap;
+    m_grabCutAlphaPtr = alphaMask;
+    m_grabCutBufW = docW;
+    m_grabCutBufH = docH;
+    m_grabCutOverlayFullDirty = true;
+    m_grabCutOverlayDirtyRect = core::RectI{};
+    if (GetSafeHwnd())
+    {
+        Invalidate(FALSE);
+    }
+}
+
+void CanvasView::SetGrabCutMarkerOptions(bool isFg, int32_t markerSize)
+{
+    m_grabCutIsFg = isFg;
+    m_grabCutMarkerSize = (std::max)(4, (std::min)(48, markerSize));
+    if (GetSafeHwnd())
+    {
+        Invalidate(FALSE);
+    }
+}
+
+void CanvasView::SetGrabCutBusy(bool busy, float progress)
+{
+    const float clamped = (std::max)(0.0f, (std::min)(1.0f, progress));
+    if (m_grabCutBusy == busy && std::fabs(m_grabCutProgress - clamped) < 0.005f)
+    {
+        return;
+    }
+    m_grabCutBusy = busy;
+    m_grabCutProgress = clamped;
+    if (GetSafeHwnd())
+    {
+        Invalidate(FALSE);
+    }
+}
+
+void CanvasView::InvalidateGrabCutOverlay(std::optional<core::RectI> dirtyDocRect)
+{
+    if (dirtyDocRect.has_value())
+    {
+        m_grabCutOverlayDirtyRect = m_grabCutOverlayDirtyRect.Union(*dirtyDocRect);
+    }
+    else
+    {
+        m_grabCutOverlayFullDirty = true;
+        m_grabCutOverlayDirtyRect = core::RectI{};
+    }
     if (GetSafeHwnd())
     {
         Invalidate(FALSE);
@@ -188,6 +253,7 @@ void CanvasView::OnDpiChanged(UINT dpi)
 {
     m_dpi = (dpi == 0) ? 96u : dpi;
     m_rulerTextFormat.Reset();
+    m_progressTextFormat.Reset();
     m_checkerDirty = true;
     SyncInlineTextEditAppearance();
     if (GetSafeHwnd())
@@ -409,6 +475,8 @@ tools::ITool* CanvasView::ActiveTool() noexcept
         return &m_pickerZoomTool;
     case tools::ToolId::MagicWand:
         return m_magicWandToolPtr ? m_magicWandToolPtr : &m_defaultMagicWandTool;
+    case tools::ToolId::GrabCutMarker:
+        return nullptr;
     default:
         return &m_brushTool;
     }
@@ -641,11 +709,13 @@ void CanvasView::OnDestroy()
     DestroyInlineTextEdit();
     DiscardDeviceResources();
     m_dashedStrokeStyle.Reset();
+    m_progressArcStrokeStyle.Reset();
     for (auto& s : m_antStrokeStyles)
     {
         s.Reset();
     }
     m_rulerTextFormat.Reset();
+    m_progressTextFormat.Reset();
     m_dwriteFactory.Reset();
     m_d2dFactory.Reset();
     CWnd::OnDestroy();
@@ -718,6 +788,23 @@ void CanvasView::OnLButtonDown(UINT /*nFlags*/, CPoint point)
     }
 
     SetFocus();
+    if (m_activeToolId == tools::ToolId::GrabCutMarker)
+    {
+        if (!m_grabCutBusy && m_grabCutTrimapPtr && m_doc && m_grabCutBufW == m_doc->Width() && m_grabCutBufH == m_doc->Height())
+        {
+            SetCapture();
+            m_grabCutPainting = true;
+            m_grabCutErasing = false;
+            const tools::PointerEvent ev = MakePointerEvent(point, 0);
+            m_grabCutLastDocPt = ev.docPos;
+            m_grabCutCursorDocPos = ev.docPos;
+            m_grabCutCursorVisible = true;
+            PaintGrabCutStrokeSegment(ev.docPos, ev.docPos, false);
+        }
+        Invalidate(FALSE);
+        return;
+    }
+
     if (tools::ITool* t = ActiveTool())
     {
         SetCapture();
@@ -740,6 +827,17 @@ void CanvasView::OnLButtonUp(UINT /*nFlags*/, CPoint point)
     if (::GetCapture() == m_hWnd)
     {
         ::ReleaseCapture();
+    }
+    if (m_grabCutPainting)
+    {
+        m_grabCutPainting = false;
+        m_grabCutErasing = false;
+        if (m_onGrabCutStrokeFinished)
+        {
+            m_onGrabCutStrokeFinished();
+        }
+        Invalidate(FALSE);
+        return;
     }
     if (tools::ITool* t = ActiveTool())
     {
@@ -774,6 +872,22 @@ void CanvasView::OnRButtonDown(UINT /*nFlags*/, CPoint point)
     {
         CommitInlineTextEdit();
     }
+    if (m_activeToolId == tools::ToolId::GrabCutMarker)
+    {
+        if (!m_grabCutBusy && m_grabCutTrimapPtr && m_doc && m_grabCutBufW == m_doc->Width() && m_grabCutBufH == m_doc->Height())
+        {
+            SetCapture();
+            m_grabCutPainting = true;
+            m_grabCutErasing = true;
+            const tools::PointerEvent ev = MakePointerEvent(point, 1);
+            m_grabCutLastDocPt = ev.docPos;
+            m_grabCutCursorDocPos = ev.docPos;
+            m_grabCutCursorVisible = true;
+            PaintGrabCutStrokeSegment(ev.docPos, ev.docPos, true);
+        }
+        Invalidate(FALSE);
+        return;
+    }
     if (tools::ITool* t = ActiveTool())
     {
         SetCapture();
@@ -787,6 +901,17 @@ void CanvasView::OnRButtonUp(UINT /*nFlags*/, CPoint point)
     if (::GetCapture() == m_hWnd)
     {
         ::ReleaseCapture();
+    }
+    if (m_grabCutPainting)
+    {
+        m_grabCutPainting = false;
+        m_grabCutErasing = false;
+        if (m_onGrabCutStrokeFinished)
+        {
+            m_onGrabCutStrokeFinished();
+        }
+        Invalidate(FALSE);
+        return;
     }
     if (tools::ITool* t = ActiveTool())
     {
@@ -830,6 +955,8 @@ void CanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
     }
 
     const tools::PointerEvent ev = MakePointerEvent(point, 0);
+    m_grabCutCursorDocPos = ev.docPos;
+    m_grabCutCursorVisible = true;
     if (m_onCursorMoved && m_doc)
     {
         const int32_t ix = static_cast<int32_t>(std::floor(ev.docPos.x));
@@ -842,6 +969,17 @@ void CanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
         {
             m_onCursorMoved(std::nullopt);
         }
+    }
+
+    if (m_activeToolId == tools::ToolId::GrabCutMarker)
+    {
+        if (m_grabCutPainting && !m_grabCutBusy)
+        {
+            PaintGrabCutStrokeSegment(m_grabCutLastDocPt, ev.docPos, m_grabCutErasing);
+            m_grabCutLastDocPt = ev.docPos;
+        }
+        Invalidate(FALSE);
+        return;
     }
 
     if (tools::ITool* t = ActiveTool())
@@ -858,6 +996,7 @@ void CanvasView::OnMouseMove(UINT /*nFlags*/, CPoint point)
 void CanvasView::OnMouseLeave()
 {
     m_trackingLeave = false;
+    m_grabCutCursorVisible = false;
     if (m_onCursorMoved)
     {
         m_onCursorMoved(std::nullopt);
@@ -970,6 +1109,11 @@ void CanvasView::OnCaptureChanged(CWnd* pWnd)
     if (m_panning && pWnd != this)
     {
         m_panning = false;
+    }
+    if (m_grabCutPainting && pWnd != this)
+    {
+        m_grabCutPainting = false;
+        m_grabCutErasing = false;
     }
     CWnd::OnCaptureChanged(pWnd);
 }
@@ -1134,6 +1278,15 @@ bool CanvasView::EnsureDeviceIndependentResources()
             dashes, 2,
             m_dashedStrokeStyle.GetAddressOf());
     }
+    if (!m_progressArcStrokeStyle)
+    {
+        m_d2dFactory->CreateStrokeStyle(
+            D2D1::StrokeStyleProperties(
+                D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                D2D1_LINE_JOIN_ROUND, 10.0f, D2D1_DASH_STYLE_SOLID, 0.0f),
+            nullptr, 0,
+            m_progressArcStrokeStyle.GetAddressOf());
+    }
     if (!m_antStrokeStyles[0])
     {
         const float dashes[] = { 4.0f, 4.0f };
@@ -1178,6 +1331,36 @@ bool CanvasView::EnsureRulerTextFormat()
     return true;
 }
 
+bool CanvasView::EnsureProgressTextFormat()
+{
+    if (m_progressTextFormat)
+    {
+        return true;
+    }
+    if (!EnsureDeviceIndependentResources())
+    {
+        return false;
+    }
+    const float fontSize = LayoutMetrics::ScaleDipF(11.0f, m_dpi);
+    const HRESULT hr = m_dwriteFactory->CreateTextFormat(
+        L"Consolas",
+        nullptr,
+        DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,
+        fontSize,
+        L"en-us",
+        m_progressTextFormat.GetAddressOf());
+    if (FAILED(hr))
+    {
+        return false;
+    }
+    m_progressTextFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    m_progressTextFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    m_progressTextFormat->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    return true;
+}
+
 bool CanvasView::EnsureDeviceResources()
 {
     if (!GetSafeHwnd() || !EnsureDeviceIndependentResources())
@@ -1211,6 +1394,10 @@ bool CanvasView::EnsureDeviceResources()
         m_solidBrush.Reset();
         m_canvasBitmap.Reset();
         m_floatingBitmap.Reset();
+        m_grabCutOverlayBitmap.Reset();
+        m_grabCutBitmapW = 0;
+        m_grabCutBitmapH = 0;
+        m_grabCutOverlayFullDirty = true;
         m_checkerBitmap.Reset();
         m_checkerBrush.Reset();
         m_checkerDirty = true;
@@ -1234,6 +1421,10 @@ void CanvasView::DiscardDeviceResources()
 {
     m_checkerBrush.Reset();
     m_checkerBitmap.Reset();
+    m_grabCutOverlayBitmap.Reset();
+    m_grabCutBitmapW = 0;
+    m_grabCutBitmapH = 0;
+    m_grabCutOverlayFullDirty = true;
     m_floatingBitmap.Reset();
     m_canvasBitmap.Reset();
     m_solidBrush.Reset();
@@ -1394,8 +1585,10 @@ void CanvasView::RenderScene(int clientW, int clientH)
     }
 
     SyncCanvasBitmap();
+    SyncGrabCutOverlayBitmap();
     EnsureCheckerBrush();
     EnsureRulerTextFormat();
+    EnsureProgressTextFormat();
 
     const ThemePalette& pal = m_theme.Palette();
     const int rulerPx = RulerThicknessPx();
@@ -1413,8 +1606,10 @@ void CanvasView::RenderScene(int clientW, int clientH)
 
     DrawCheckerboardAndCanvas(clientW, clientH, rulerPx);
     DrawGridlines(clientW, clientH, rulerPx);
+    DrawGrabCutOverlay();
     DrawToolOverlay();
     DrawSelectionMarchingAnts();
+    DrawGrabCutProgressRing(clientW, clientH, rulerPx);
 
     m_renderTarget->PopAxisAlignedClip();
 
@@ -1850,6 +2045,368 @@ void CanvasView::EndPan()
         ::ReleaseCapture();
     }
     ::SetCursor(::LoadCursor(nullptr, IDC_CROSS));
+}
+
+void CanvasView::PaintGrabCutDab(float docX, float docY, bool erase, core::RectI& outDirty)
+{
+    if (!m_grabCutTrimapPtr || m_grabCutBufW <= 0 || m_grabCutBufH <= 0)
+    {
+        return;
+    }
+    const size_t expected = static_cast<size_t>(m_grabCutBufW) * static_cast<size_t>(m_grabCutBufH);
+    if (m_grabCutTrimapPtr->size() != expected)
+    {
+        return;
+    }
+
+    const float radius = static_cast<float>(m_grabCutMarkerSize) * 0.5f;
+    const float r2 = radius * radius;
+    const int32_t xMin = (std::max)(0, static_cast<int32_t>(std::floor(docX - radius)));
+    const int32_t xMax = (std::min)(m_grabCutBufW - 1, static_cast<int32_t>(std::ceil(docX + radius)));
+    const int32_t yMin = (std::max)(0, static_cast<int32_t>(std::floor(docY - radius)));
+    const int32_t yMax = (std::min)(m_grabCutBufH - 1, static_cast<int32_t>(std::ceil(docY + radius)));
+    if (xMin > xMax || yMin > yMax)
+    {
+        return;
+    }
+
+    const vision::TrimapLabel label = erase
+        ? vision::TrimapLabel::GC_PR_BGD
+        : (m_grabCutIsFg ? vision::TrimapLabel::GC_FGD : vision::TrimapLabel::GC_BGD);
+
+    for (int32_t y = yMin; y <= yMax; ++y)
+    {
+        const float dy = (static_cast<float>(y) + 0.5f) - docY;
+        vision::TrimapLabel* row = m_grabCutTrimapPtr->data() + static_cast<size_t>(y) * static_cast<size_t>(m_grabCutBufW);
+        for (int32_t x = xMin; x <= xMax; ++x)
+        {
+            const float dx = (static_cast<float>(x) + 0.5f) - docX;
+            if (dx * dx + dy * dy <= r2)
+            {
+                row[x] = label;
+            }
+        }
+    }
+
+    const core::RectI dabRc{ xMin, yMin, xMax - xMin + 1, yMax - yMin + 1 };
+    outDirty = outDirty.Union(dabRc);
+}
+
+void CanvasView::PaintGrabCutStrokeSegment(core::PointF fromDoc, core::PointF toDoc, bool erase)
+{
+    const float dx = toDoc.x - fromDoc.x;
+    const float dy = toDoc.y - fromDoc.y;
+    const float dist = std::sqrt(dx * dx + dy * dy);
+    const float step = (std::max)(1.0f, static_cast<float>(m_grabCutMarkerSize) * 0.25f);
+    const int steps = (std::max)(1, static_cast<int>(std::ceil(dist / step)));
+
+    core::RectI dirty{};
+    for (int i = 0; i <= steps; ++i)
+    {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        PaintGrabCutDab(fromDoc.x + dx * t, fromDoc.y + dy * t, erase, dirty);
+    }
+    if (!dirty.IsEmpty())
+    {
+        InvalidateGrabCutOverlay(dirty);
+    }
+}
+
+void CanvasView::SyncGrabCutOverlayBitmap()
+{
+    if (!m_renderTarget || !m_doc)
+    {
+        return;
+    }
+    const int32_t docW = m_doc->Width();
+    const int32_t docH = m_doc->Height();
+    if (docW <= 0 || docH <= 0 || m_grabCutBufW != docW || m_grabCutBufH != docH)
+    {
+        m_grabCutOverlayBitmap.Reset();
+        m_grabCutBitmapW = 0;
+        m_grabCutBitmapH = 0;
+        return;
+    }
+
+    const size_t total = static_cast<size_t>(docW) * static_cast<size_t>(docH);
+    const bool hasAlpha = (m_grabCutAlphaPtr != nullptr && m_grabCutAlphaPtr->size() == total);
+    const bool hasTrimapBuf = (m_grabCutTrimapPtr != nullptr && m_grabCutTrimapPtr->size() == total);
+
+    bool hasAnyContent = hasAlpha;
+    if (!hasAnyContent && hasTrimapBuf)
+    {
+        if (!m_grabCutOverlayDirtyRect.IsEmpty() && m_grabCutOverlayBitmap)
+        {
+            hasAnyContent = true;
+        }
+        else if (m_grabCutOverlayFullDirty)
+        {
+            for (size_t i = 0; i < total; ++i)
+            {
+                const vision::TrimapLabel lbl = (*m_grabCutTrimapPtr)[i];
+                if (lbl == vision::TrimapLabel::GC_FGD || lbl == vision::TrimapLabel::GC_BGD)
+                {
+                    hasAnyContent = true;
+                    break;
+                }
+            }
+        }
+        else if (m_grabCutOverlayBitmap)
+        {
+            hasAnyContent = true;
+        }
+    }
+
+    if (!hasAnyContent)
+    {
+        m_grabCutOverlayBitmap.Reset();
+        m_grabCutBitmapW = 0;
+        m_grabCutBitmapH = 0;
+        m_grabCutOverlayFullDirty = false;
+        m_grabCutOverlayDirtyRect = core::RectI{};
+        return;
+    }
+
+    if (!m_grabCutOverlayBitmap || m_grabCutBitmapW != docW || m_grabCutBitmapH != docH)
+    {
+        m_grabCutOverlayBitmap.Reset();
+        const D2D1_BITMAP_PROPERTIES bmpProps = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f,
+            96.0f);
+        if (FAILED(m_renderTarget->CreateBitmap(
+            D2D1::SizeU(static_cast<UINT32>(docW), static_cast<UINT32>(docH)),
+            nullptr,
+            0,
+            bmpProps,
+            m_grabCutOverlayBitmap.GetAddressOf())) || !m_grabCutOverlayBitmap)
+        {
+            return;
+        }
+        m_grabCutBitmapW = docW;
+        m_grabCutBitmapH = docH;
+        m_grabCutOverlayFullDirty = true;
+    }
+
+    core::RectI updateRc{};
+    if (m_grabCutOverlayFullDirty)
+    {
+        updateRc = core::RectI{ 0, 0, docW, docH };
+    }
+    else if (!m_grabCutOverlayDirtyRect.IsEmpty())
+    {
+        updateRc = m_grabCutOverlayDirtyRect.Intersect(core::RectI{ 0, 0, docW, docH });
+    }
+    else
+    {
+        return;
+    }
+
+    if (updateRc.IsEmpty())
+    {
+        m_grabCutOverlayFullDirty = false;
+        m_grabCutOverlayDirtyRect = core::RectI{};
+        return;
+    }
+
+    std::vector<uint8_t> premul(static_cast<size_t>(updateRc.w) * static_cast<size_t>(updateRc.h) * 4ULL, 0);
+    for (int32_t ry = 0; ry < updateRc.h; ++ry)
+    {
+        const int32_t y = updateRc.y + ry;
+        uint8_t* dstRow = premul.data() + static_cast<size_t>(ry) * static_cast<size_t>(updateRc.w) * 4ULL;
+        for (int32_t rx = 0; rx < updateRc.w; ++rx)
+        {
+            const int32_t x = updateRc.x + rx;
+            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(docW) + static_cast<size_t>(x);
+
+            uint32_t outR = 0;
+            uint32_t outG = 0;
+            uint32_t outB = 0;
+            uint32_t outA = 0;
+
+            if (hasAlpha)
+            {
+                const uint8_t fgAlpha = (*m_grabCutAlphaPtr)[idx];
+                if (fgAlpha < 255)
+                {
+                    const uint32_t bgStrength = 255U - static_cast<uint32_t>(fgAlpha);
+                    outR = 18;
+                    outG = 22;
+                    outB = 28;
+                    outA = (bgStrength * 158U + 127U) / 255U;
+                }
+
+                bool isBoundary = (fgAlpha > 8 && fgAlpha < 247);
+                if (!isBoundary)
+                {
+                    const bool fg = (fgAlpha >= 128);
+                    if ((x > 0 && (((*m_grabCutAlphaPtr)[idx - 1ULL] >= 128) != fg)) ||
+                        (x + 1 < docW && (((*m_grabCutAlphaPtr)[idx + 1ULL] >= 128) != fg)) ||
+                        (y > 0 && (((*m_grabCutAlphaPtr)[idx - static_cast<size_t>(docW)] >= 128) != fg)) ||
+                        (y + 1 < docH && (((*m_grabCutAlphaPtr)[idx + static_cast<size_t>(docW)] >= 128) != fg)))
+                    {
+                        isBoundary = true;
+                    }
+                }
+                if (isBoundary)
+                {
+                    constexpr float cA = 0.55f;
+                    const float dA = static_cast<float>(outA) / 255.0f;
+                    const float fA = cA + dA * (1.0f - cA);
+                    if (fA > 0.0f)
+                    {
+                        outR = static_cast<uint32_t>((37.0f * cA + static_cast<float>(outR) * dA * (1.0f - cA)) / fA + 0.5f);
+                        outG = static_cast<uint32_t>((99.0f * cA + static_cast<float>(outG) * dA * (1.0f - cA)) / fA + 0.5f);
+                        outB = static_cast<uint32_t>((235.0f * cA + static_cast<float>(outB) * dA * (1.0f - cA)) / fA + 0.5f);
+                        outA = static_cast<uint32_t>(fA * 255.0f + 0.5f);
+                    }
+                }
+            }
+
+            if (hasTrimapBuf)
+            {
+                const vision::TrimapLabel lbl = (*m_grabCutTrimapPtr)[idx];
+                if (lbl == vision::TrimapLabel::GC_FGD || lbl == vision::TrimapLabel::GC_BGD)
+                {
+                    const float mR = (lbl == vision::TrimapLabel::GC_FGD) ? 22.0f : 220.0f;
+                    const float mG = (lbl == vision::TrimapLabel::GC_FGD) ? 163.0f : 38.0f;
+                    const float mB = (lbl == vision::TrimapLabel::GC_FGD) ? 74.0f : 38.0f;
+                    constexpr float mA = 0.48f;
+                    const float dA = static_cast<float>(outA) / 255.0f;
+                    const float fA = mA + dA * (1.0f - mA);
+                    if (fA > 0.0f)
+                    {
+                        outR = static_cast<uint32_t>((mR * mA + static_cast<float>(outR) * dA * (1.0f - mA)) / fA + 0.5f);
+                        outG = static_cast<uint32_t>((mG * mA + static_cast<float>(outG) * dA * (1.0f - mA)) / fA + 0.5f);
+                        outB = static_cast<uint32_t>((mB * mA + static_cast<float>(outB) * dA * (1.0f - mA)) / fA + 0.5f);
+                        outA = static_cast<uint32_t>(fA * 255.0f + 0.5f);
+                    }
+                }
+            }
+
+            const uint32_t a = (std::min)(255U, outA);
+            uint8_t* dp = dstRow + static_cast<size_t>(rx) * 4ULL;
+            dp[0] = static_cast<uint8_t>((outB * a + 127U) / 255U);
+            dp[1] = static_cast<uint8_t>((outG * a + 127U) / 255U);
+            dp[2] = static_cast<uint8_t>((outR * a + 127U) / 255U);
+            dp[3] = static_cast<uint8_t>(a);
+        }
+    }
+
+    const D2D1_RECT_U d2dRc = D2D1::RectU(
+        static_cast<UINT32>(updateRc.x),
+        static_cast<UINT32>(updateRc.y),
+        static_cast<UINT32>(updateRc.Right()),
+        static_cast<UINT32>(updateRc.Bottom()));
+    m_grabCutOverlayBitmap->CopyFromMemory(
+        &d2dRc,
+        premul.data(),
+        static_cast<UINT32>(updateRc.w * 4));
+
+    m_grabCutOverlayFullDirty = false;
+    m_grabCutOverlayDirtyRect = core::RectI{};
+}
+
+void CanvasView::DrawGrabCutOverlay()
+{
+    if (m_grabCutOverlayBitmap && m_doc && m_doc->Width() > 0 && m_doc->Height() > 0)
+    {
+        const core::PointF topLeft = DocToScreen(core::PointF{ 0.0f, 0.0f });
+        const core::PointF bottomRight = DocToScreen(core::PointF{
+            static_cast<float>(m_doc->Width()),
+            static_cast<float>(m_doc->Height()) });
+        const D2D1_RECT_F destRect = D2D1::RectF(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y);
+        const D2D1_BITMAP_INTERPOLATION_MODE interp = (m_zoom >= 2.0f)
+            ? D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+            : D2D1_BITMAP_INTERPOLATION_MODE_LINEAR;
+        m_renderTarget->DrawBitmap(m_grabCutOverlayBitmap.Get(), destRect, 1.0f, interp);
+    }
+
+    if (m_activeToolId == tools::ToolId::GrabCutMarker &&
+        m_grabCutCursorVisible && !m_panning && !m_spaceDown && !m_grabCutBusy)
+    {
+        const core::PointF sc = DocToScreen(m_grabCutCursorDocPos);
+        const float r = (std::max)(2.0f, (static_cast<float>(m_grabCutMarkerSize) * 0.5f) * m_zoom);
+        const ThemePalette& pal = m_theme.Palette();
+        const uint32_t markerRgb = m_grabCutIsFg ? pal.fgMarkerGreen : pal.bgMarkerRed;
+
+        m_solidBrush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.85f));
+        m_renderTarget->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(sc.x, sc.y), r + 0.85f, r + 0.85f), m_solidBrush.Get(), 1.2f);
+        m_solidBrush->SetColor(Theme::ToD2DColorF(markerRgb, 0.95f));
+        m_renderTarget->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(sc.x, sc.y), r, r), m_solidBrush.Get(), 1.5f);
+    }
+}
+
+void CanvasView::DrawGrabCutProgressRing(int clientW, int clientH, int rulerPx)
+{
+    if (!m_grabCutBusy)
+    {
+        return;
+    }
+
+    const ThemePalette& pal = m_theme.Palette();
+    const float dpiScale = static_cast<float>(m_dpi) / 96.0f;
+    const float cx = static_cast<float>(rulerPx) + static_cast<float>((std::max)(0, clientW - rulerPx)) * 0.5f;
+    const float cy = static_cast<float>(rulerPx) + static_cast<float>((std::max)(0, clientH - rulerPx)) * 0.5f;
+
+    const float outerR = 30.0f * dpiScale;
+    const float ringR = 19.0f * dpiScale;
+    const float strokeW = 3.5f * dpiScale;
+
+    // Translucent backdrop disc
+    m_solidBrush->SetColor(Theme::ToD2DColorF(pal.elevatedSurface, 0.92f));
+    m_renderTarget->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), outerR, outerR), m_solidBrush.Get());
+    m_solidBrush->SetColor(Theme::ToD2DColorF(pal.hairlineBorder, 0.95f));
+    m_renderTarget->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), outerR, outerR), m_solidBrush.Get(), 1.0f);
+
+    // Track ring
+    m_solidBrush->SetColor(Theme::ToD2DColorF(pal.hairlineBorder, 0.75f));
+    m_renderTarget->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ringR, ringR), m_solidBrush.Get(), strokeW);
+
+    // Progress arc (0.0f .. 1.0f)
+    const float clamped = (std::max)(0.04f, (std::min)(1.0f, m_grabCutProgress));
+    m_solidBrush->SetColor(Theme::ToD2DColorF(pal.accentCobalt, 1.0f));
+    if (clamped >= 0.999f)
+    {
+        m_renderTarget->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ringR, ringR), m_solidBrush.Get(), strokeW);
+    }
+    else
+    {
+        constexpr float kPi = 3.14159265358979323846f;
+        const float startAngle = -kPi * 0.5f;
+        const float endAngle = startAngle + clamped * 2.0f * kPi;
+        const D2D1_POINT_2F startPt = D2D1::Point2F(cx + ringR * std::cos(startAngle), cy + ringR * std::sin(startAngle));
+        const D2D1_POINT_2F endPt = D2D1::Point2F(cx + ringR * std::cos(endAngle), cy + ringR * std::sin(endAngle));
+
+        Microsoft::WRL::ComPtr<ID2D1PathGeometry> pathGeom;
+        if (SUCCEEDED(m_d2dFactory->CreatePathGeometry(pathGeom.GetAddressOf())) && pathGeom)
+        {
+            Microsoft::WRL::ComPtr<ID2D1GeometrySink> sink;
+            if (SUCCEEDED(pathGeom->Open(sink.GetAddressOf())) && sink)
+            {
+                sink->BeginFigure(startPt, D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(
+                    endPt,
+                    D2D1::SizeF(ringR, ringR),
+                    0.0f,
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    (clamped > 0.5f) ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                sink->Close();
+                m_renderTarget->DrawGeometry(pathGeom.Get(), m_solidBrush.Get(), strokeW, m_progressArcStrokeStyle.Get());
+            }
+        }
+    }
+
+    if (m_progressTextFormat)
+    {
+        const int pct = static_cast<int>(std::lround((std::max)(0.0f, (std::min)(1.0f, m_grabCutProgress)) * 100.0f));
+        wchar_t buf[16]{};
+        std::swprintf(buf, 16, L"%d%%", pct);
+        const D2D1_RECT_F textRc = D2D1::RectF(cx - ringR, cy - ringR, cx + ringR, cy + ringR);
+        m_solidBrush->SetColor(Theme::ToD2DColorF(pal.textPrimary));
+        m_renderTarget->DrawText(buf, static_cast<UINT32>(wcslen(buf)), m_progressTextFormat.Get(), textRc, m_solidBrush.Get());
+    }
 }
 
 } // namespace mypaint::ui

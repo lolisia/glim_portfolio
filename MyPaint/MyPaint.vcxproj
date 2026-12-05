@@ -149,6 +149,10 @@
     <ClInclude Include="ui\controls\NotchSlider.h" />
     <ClInclude Include="ui\controls\SegmentedTabs.h" />
     <ClInclude Include="vision\ColorSpace.h" />
+    <ClInclude Include="vision\GCGraph.h" />
+    <ClInclude Include="vision\GMM.h" />
+    <ClInclude Include="vision\GrabCutEngine.h" />
+    <ClInclude Include="vision\RemoveBgWorker.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="MyPaint.cpp" />
@@ -232,6 +236,22 @@
     <ClCompile Include="ui\controls\NotchSlider.cpp" />
     <ClCompile Include="ui\controls\SegmentedTabs.cpp" />
     <ClCompile Include="vision\ColorSpace.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="vision\GCGraph.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="vision\GMM.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="vision\GrabCutEngine.cpp">
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
+      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="vision\RemoveBgWorker.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
