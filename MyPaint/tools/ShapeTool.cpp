@@ -767,6 +767,21 @@ void ShapeTool::BuildPolygonVertices(std::vector<core::PointF>& outVerts) const 
     default:
         break;
     }
+
+    // Mirror the shape when the user drags back past the anchor so the
+    // resulting orientation follows the drag direction (e.g. an arrow drawn
+    // right-to-left points left, an isosceles triangle drawn upward points
+    // down).  Symmetric shapes (rectangle, etc.) are unaffected.
+    if (m_end.x < m_start.x || m_end.y < m_start.y) {
+        for (auto& pt : outVerts) {
+            if (m_end.x < m_start.x) {
+                pt.x = left + right - pt.x;
+            }
+            if (m_end.y < m_start.y) {
+                pt.y = top + bottom - pt.y;
+            }
+        }
+    }
 }
 
 void ShapeTool::BuildBezierSamples(std::vector<core::PointF>& outPts, int32_t segments) const {

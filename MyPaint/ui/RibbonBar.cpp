@@ -177,6 +177,8 @@ void RibbonBar::SetThemeMode(ThemeMode mode)
 void RibbonBar::OnDpiChanged(UINT dpi)
 {
     m_dpi = (dpi == 0) ? 96u : dpi;
+    m_toolTips.Destroy();
+    m_toolTips.Create(this);
     m_labelFormat.Reset();
     m_smallFormat.Reset();
     UpdateFontComboFont();
@@ -297,6 +299,7 @@ void RibbonBar::PushRecentColor(core::ColorBGRA color)
     if (GetSafeHwnd())
     {
         Invalidate(FALSE);
+        RebuildToolTips();
     }
 }
 
@@ -588,6 +591,7 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
     const UINT winDpi = ::GetDpiForWindow(m_hWnd);
     m_dpi = (winDpi == 0) ? 96u : winDpi;
     EnsureDeviceIndependentResources();
+    m_toolTips.Create(this);
 
     m_comboBgBrush.CreateSolidBrush(Theme::ToColorRef(m_theme.Palette().elevatedSurface));
     const CRect emptyRc(0, 0, 10, 10);
@@ -926,6 +930,7 @@ int RibbonBar::OnCreate(LPCREATESTRUCT lpCreateStruct)
 void RibbonBar::OnDestroy()
 {
     m_hueOrbitPopup.ClosePopup();
+    m_toolTips.Destroy();
     DiscardDeviceResources();
     m_labelFormat.Reset();
     m_smallFormat.Reset();
@@ -1637,6 +1642,129 @@ void RibbonBar::RebuildLayout(int clientW, int clientH)
     }
 
     UpdateContextControlVisibility();
+    RebuildToolTips();
+}
+
+std::wstring RibbonBar::ToolTipTextForButton(const ClickButton& btn) const
+{
+    auto colorTip = [](const wchar_t* prefix, core::ColorBGRA c) {
+        wchar_t buf[64]{};
+        std::swprintf(buf, 64, L"%s  #%02X%02X%02X", prefix, c.r, c.g, c.b);
+        return std::wstring(buf);
+    };
+
+    switch (btn.kind)
+    {
+    case HitKind::CommandBtn:
+        switch (static_cast<RibbonCommand>(btn.tag))
+        {
+        case RibbonCommand::FileNew: return L"New image  (Ctrl+N)";
+        case RibbonCommand::FileOpen: return L"Open image  (Ctrl+O)";
+        case RibbonCommand::FileSave: return L"Save  (Ctrl+S)";
+        case RibbonCommand::FileSaveAs: return L"Save as  (Ctrl+Shift+S)";
+        case RibbonCommand::EditUndo: return L"Undo  (Ctrl+Z)";
+        case RibbonCommand::EditRedo: return L"Redo  (Ctrl+Y)";
+        case RibbonCommand::SelectAll: return L"Select all  (Ctrl+A)";
+        case RibbonCommand::SelectInvert: return L"Invert selection  (Ctrl+Shift+I)";
+        case RibbonCommand::DeleteSelection: return L"Delete selection  (Del)";
+        case RibbonCommand::CropToSelection: return L"Crop to selection";
+        case RibbonCommand::Rotate90CCW: return L"Rotate 90° counter-clockwise";
+        case RibbonCommand::Rotate90CW: return L"Rotate 90° clockwise";
+        case RibbonCommand::Rotate180: return L"Rotate 180°";
+        case RibbonCommand::FlipHorizontal: return L"Flip horizontal";
+        case RibbonCommand::FlipVertical: return L"Flip vertical";
+        case RibbonCommand::ResizeDialog: return L"Resize image";
+        case RibbonCommand::Zoom100: return L"Zoom to 100%  (Ctrl+1)";
+        case RibbonCommand::ZoomFit: return L"Fit to window  (Ctrl+0)";
+        case RibbonCommand::ToggleTheme: return L"Toggle light / dark theme  (Ctrl+T)";
+        case RibbonCommand::GrabCutAuto: return L"Remove background automatically";
+        case RibbonCommand::GrabCutRefine: return L"Refine the edge using the current markers";
+        case RibbonCommand::GrabCutApply: return L"Apply the cutout to the current layer";
+        case RibbonCommand::GrabCutExtract: return L"Extract the cutout as a new layer";
+        case RibbonCommand::GrabCutToMask: return L"Convert the cutout to a selection";
+        case RibbonCommand::GrabCutCancelOrClear:
+            return (btn.label == L"Cancel") ? L"Cancel background removal" : L"Clear markers and result";
+        case RibbonCommand::Deselect: return L"Deselect  (Ctrl+D)";
+        }
+        break;
+    case HitKind::ToolBtn:
+        switch (static_cast<tools::ToolId>(btn.tag))
+        {
+        case tools::ToolId::Pencil: return L"Pencil";
+        case tools::ToolId::Brush: return L"Brush";
+        case tools::ToolId::Eraser: return L"Eraser";
+        case tools::ToolId::Fill: return L"Fill (flood fill)";
+        case tools::ToolId::Text: return L"Text";
+        case tools::ToolId::Picker: return L"Color picker";
+        case tools::ToolId::Zoom: return L"Zoom";
+        case tools::ToolId::Shape: return L"Shape";
+        case tools::ToolId::SelectRect: return L"Rectangular selection";
+        case tools::ToolId::SelectLasso: return L"Lasso selection";
+        case tools::ToolId::MagicWand: return L"Magic wand  (W)";
+        case tools::ToolId::GrabCutMarker: return L"Remove background markers";
+        }
+        break;
+    case HitKind::ShapeBtn:
+        switch (static_cast<tools::ShapeKind>(btn.tag))
+        {
+        case tools::ShapeKind::Line: return L"Line";
+        case tools::ShapeKind::BezierCurve: return L"Bezier curve";
+        case tools::ShapeKind::Rectangle: return L"Rectangle";
+        case tools::ShapeKind::RoundedRect: return L"Rounded rectangle";
+        case tools::ShapeKind::Ellipse: return L"Ellipse";
+        case tools::ShapeKind::Polygon: return L"Polygon";
+        case tools::ShapeKind::RightTriangle: return L"Right triangle";
+        case tools::ShapeKind::IsoTriangle: return L"Isosceles triangle";
+        case tools::ShapeKind::Arrow: return L"Arrow";
+        case tools::ShapeKind::Star: return L"Star";
+        }
+        break;
+    case HitKind::PrimarySwatch: return L"Primary color";
+    case HitKind::SecondarySwatch: return L"Secondary color";
+    case HitKind::SwapColorsBtn: return L"Swap primary and secondary colors  (X)";
+    case HitKind::PaletteSwatch:
+        if (btn.tag >= 0 && btn.tag < static_cast<int>(m_paletteColors.size()))
+        {
+            return colorTip(L"Palette color", m_paletteColors[static_cast<size_t>(btn.tag)]);
+        }
+        break;
+    case HitKind::RecentSwatch:
+        if (btn.tag >= 0 && btn.tag < static_cast<int>(m_recentColors.size()))
+        {
+            return colorTip(L"Recent color", m_recentColors[static_cast<size_t>(btn.tag)]);
+        }
+        break;
+    case HitKind::HueOrbitBtn: return L"Color wheel — pick a hue and saturation";
+    case HitKind::TextBoldBtn: return L"Bold";
+    case HitKind::TextItalicBtn: return L"Italic";
+    case HitKind::TextUnderlineBtn: return L"Underline";
+    case HitKind::GrabCutFgBtn: return L"Foreground marker";
+    case HitKind::GrabCutBgBtn: return L"Background marker";
+    case HitKind::None:
+    default:
+        break;
+    }
+    return std::wstring();
+}
+
+void RibbonBar::RebuildToolTips()
+{
+    m_toolTips.BeginUpdate();
+    for (const ClickButton& btn : m_buttons)
+    {
+        const std::wstring text = ToolTipTextForButton(btn);
+        if (text.empty())
+        {
+            continue;
+        }
+        RECT rc{};
+        rc.left = static_cast<LONG>(std::lround(btn.rect.left));
+        rc.top = static_cast<LONG>(std::lround(btn.rect.top));
+        rc.right = static_cast<LONG>(std::lround(btn.rect.right));
+        rc.bottom = static_cast<LONG>(std::lround(btn.rect.bottom));
+        m_toolTips.Add(rc, text);
+    }
+    m_toolTips.EndUpdate();
 }
 
 void RibbonBar::UpdateContextControlVisibility()

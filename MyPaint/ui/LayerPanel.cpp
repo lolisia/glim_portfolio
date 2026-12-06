@@ -174,6 +174,8 @@ void LayerPanel::SetThemeMode(ThemeMode mode)
 void LayerPanel::OnDpiChanged(UINT dpi)
 {
     m_dpi = (dpi == 0) ? 96u : dpi;
+    m_toolTips.Destroy();
+    m_toolTips.Create(this);
     m_titleFormat.Reset();
     m_rowFormat.Reset();
     m_checkerBrush.Reset();
@@ -208,6 +210,7 @@ int LayerPanel::OnCreate(LPCREATESTRUCT lpCreateStruct)
     const UINT winDpi = ::GetDpiForWindow(m_hWnd);
     m_dpi = (winDpi == 0) ? 96u : winDpi;
     EnsureDeviceIndependentResources();
+    m_toolTips.Create(this);
 
     const CRect emptyRc(0, 0, 10, 10);
     m_opacitySlider.CreateControl(this, emptyRc, kOpacitySliderId, L"Opacity");
@@ -297,6 +300,7 @@ int LayerPanel::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
 void LayerPanel::OnDestroy()
 {
+    m_toolTips.Destroy();
     m_rowSwitches.clear();
     m_rowSwitchLayerIds.clear();
     DiscardDeviceResources();
@@ -493,6 +497,18 @@ void LayerPanel::RebuildActionButtons(int clientW)
     addBtn(ActionId::MoveDown, 0, L"Move Down", m_doc != nullptr && count > 1 && active > 0);
     addBtn(ActionId::MergeDown, IDB_ICON_LAYER_MERGE, L"Merge Down", m_doc != nullptr && count > 1 && active > 0);
     addBtn(ActionId::Flatten, 0, L"Flatten All", m_doc != nullptr && count > 1);
+
+    m_toolTips.BeginUpdate();
+    for (const ActionButton& btn : m_buttons)
+    {
+        RECT rc{};
+        rc.left = static_cast<LONG>(std::lround(btn.rect.left));
+        rc.top = static_cast<LONG>(std::lround(btn.rect.top));
+        rc.right = static_cast<LONG>(std::lround(btn.rect.right));
+        rc.bottom = static_cast<LONG>(std::lround(btn.rect.bottom));
+        m_toolTips.Add(rc, btn.tooltip);
+    }
+    m_toolTips.EndUpdate();
 }
 
 void LayerPanel::SyncRowSwitches()

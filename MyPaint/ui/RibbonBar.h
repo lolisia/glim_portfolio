@@ -9,6 +9,7 @@
 #include "controls/InkSwitch.h"
 #include "controls/NotchSlider.h"
 #include "controls/SegmentedTabs.h"
+#include "controls/ToolTip.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -184,6 +185,8 @@ private:
     int32_t ActiveBrushToolSize() const noexcept;
 
     void RebuildLayout(int clientW, int clientH);
+    void RebuildToolTips();
+    std::wstring ToolTipTextForButton(const ClickButton& btn) const;
     void UpdateContextControlVisibility();
     int HitTestButton(CPoint pt) const noexcept;
     void InvokeButton(const ClickButton& btn, bool rightClick);
@@ -275,6 +278,7 @@ private:
     controls::InkSwitch m_gridSwitch;
 
     controls::HueOrbitPopup m_hueOrbitPopup;
+    controls::ButtonToolTips m_toolTips;
 
     std::unordered_map<UINT, Microsoft::WRL::ComPtr<ID2D1Bitmap>> m_iconCache;
     uint32_t m_cachedIconColor = 0;

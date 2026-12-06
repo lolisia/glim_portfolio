@@ -5,6 +5,7 @@
 #include "Theme.h"
 #include "controls/InkSwitch.h"
 #include "controls/NotchSlider.h"
+#include "controls/ToolTip.h"
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -110,6 +111,7 @@ private:
     std::vector<uint64_t> m_rowSwitchLayerIds;
 
     std::vector<ActionButton> m_buttons;
+    controls::ButtonToolTips m_toolTips;
     int m_hoverBtn = -1;
     int m_pressedBtn = -1;
     int m_hoverRow = -1;

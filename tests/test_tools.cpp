@@ -628,6 +628,74 @@ TEST_CASE(ShapeTool_AllTenShapes_Workflow_And_ShiftConstraints) {
 }
 
 // ============================================================================
+// ShapeTool drag-direction flip (orientation mirrors when dragging back)
+// ============================================================================
+
+TEST_CASE(ShapeTool_DragDirectionFlipsPolygonShapes) {
+    auto overlayVerts = [](TestRig& rig, ShapeTool& tool, PointF start, PointF end) {
+        tool.OnPointerDown(rig.ctx, PointerEvent{start, 0, false, false, false});
+        tool.OnPointerMove(rig.ctx, PointerEvent{end, 0, false, false, false});
+        OverlayDrawList overlay;
+        tool.BuildOverlay(overlay);
+        tool.Cancel(rig.ctx);
+        if (overlay.polys.empty()) {
+            return std::vector<PointF>{};
+        }
+        return overlay.polys.front().points;
+    };
+    auto hasVertexNear = [](const std::vector<PointF>& verts, float x, float y) {
+        for (const PointF& p : verts) {
+            if (std::fabs(p.x - x) <= 0.5f && std::fabs(p.y - y) <= 0.5f) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    TestRig rig(100, 100, ColorBGRA{0, 0, 0, 0});
+
+    // Arrow: pointing right normally, left when dragged right-to-left.
+    {
+        ShapeTool arrow;
+        arrow.SetShapeKind(ShapeKind::Arrow);
+        const auto fwd = overlayVerts(rig, arrow, PointF{10.0f, 10.0f}, PointF{90.0f, 50.0f});
+        ASSERT_TRUE(hasVertexNear(fwd, 90.0f, 30.0f));
+        const auto rev = overlayVerts(rig, arrow, PointF{90.0f, 50.0f}, PointF{10.0f, 10.0f});
+        ASSERT_TRUE(hasVertexNear(rev, 10.0f, 30.0f));
+    }
+
+    // Isosceles triangle: apex on top normally, bottom when dragged upward.
+    {
+        ShapeTool tri;
+        tri.SetShapeKind(ShapeKind::IsoTriangle);
+        const auto fwd = overlayVerts(rig, tri, PointF{10.0f, 10.0f}, PointF{90.0f, 90.0f});
+        ASSERT_TRUE(hasVertexNear(fwd, 50.0f, 10.0f));
+        const auto rev = overlayVerts(rig, tri, PointF{90.0f, 90.0f}, PointF{10.0f, 10.0f});
+        ASSERT_TRUE(hasVertexNear(rev, 50.0f, 90.0f));
+    }
+
+    // Star: tip at top normally, bottom when dragged upward.
+    {
+        ShapeTool star;
+        star.SetShapeKind(ShapeKind::Star);
+        const auto fwd = overlayVerts(rig, star, PointF{10.0f, 10.0f}, PointF{90.0f, 90.0f});
+        ASSERT_TRUE(hasVertexNear(fwd, 50.0f, 10.0f));
+        const auto rev = overlayVerts(rig, star, PointF{90.0f, 90.0f}, PointF{10.0f, 10.0f});
+        ASSERT_TRUE(hasVertexNear(rev, 50.0f, 90.0f));
+    }
+
+    // Right triangle: right angle bottom-left, moves to top-right when mirrored.
+    {
+        ShapeTool rightTri;
+        rightTri.SetShapeKind(ShapeKind::RightTriangle);
+        const auto fwd = overlayVerts(rig, rightTri, PointF{10.0f, 10.0f}, PointF{90.0f, 90.0f});
+        ASSERT_TRUE(hasVertexNear(fwd, 10.0f, 10.0f));
+        const auto rev = overlayVerts(rig, rightTri, PointF{90.0f, 90.0f}, PointF{10.0f, 10.0f});
+        ASSERT_TRUE(hasVertexNear(rev, 90.0f, 90.0f));
+    }
+}
+
+// ============================================================================
 // TextTool Tests (OnChar, Backspace, SetText, Commit via ITextRasterizer, Undo)
 // ============================================================================
 
